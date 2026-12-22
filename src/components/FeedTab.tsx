@@ -75,7 +75,7 @@ export const FeedTab: React.FC = () => {
           <div className="empty-seal-art">迹</div>
           <h3>开始记录你的寻迹手账</h3>
           <p>
-            随手拍下博物馆与古迹的九宫格，绑定禁止出境文物、全国国保或世界遗产，自动点亮打卡名录，所有数据安全存于本机。
+            随手拍下博物馆与古迹的九宫格，绑定禁止出境文物、全国国保、世界遗产或日韩国宝，自动点亮打卡名录，所有数据安全存于本机。
           </p>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
             <button
@@ -93,7 +93,7 @@ export const FeedTab: React.FC = () => {
               className="secondary-cta"
               onClick={() => setActiveTab('lists')}
             >
-              先逛三大名录
+              先逛五大名录
             </button>
           </div>
         </div>

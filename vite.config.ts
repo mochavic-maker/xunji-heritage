@@ -16,6 +16,8 @@ export default defineConfig({
         'data/forbidden-195.json',
         'data/guobao.json',
         'data/world-heritage.json',
+        'data/japan-kokuhou.json',
+        'data/korea-gukbo.json',
       ],
       manifest: {
         name: '寻迹 · 文物与世界遗产打卡手账',

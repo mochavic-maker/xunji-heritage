@@ -29,6 +29,9 @@
   --indigo: #39557A;
   --indigo-soft: rgba(57, 85, 122, 0.105);
 
+  --plum: #7A4458;
+  --plum-soft: rgba(122, 68, 88, 0.105);
+
   /* Typography */
   --font-serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif CN", Georgia, serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Microsoft YaHei", sans-serif;
@@ -554,6 +557,11 @@ img {
   color: var(--indigo);
 }
 
+.heritage-pill.theme-plum {
+  background: var(--plum-soft);
+  color: var(--plum);
+}
+
 /* Empty State */
 .empty-state {
   margin: 26px 16px;
@@ -670,6 +678,16 @@ img {
   box-shadow: 0 4px 14px rgba(40, 98, 84, 0.13);
 }
 
+.list-tab-card.active.theme-indigo {
+  border-color: var(--indigo);
+  box-shadow: 0 4px 14px rgba(57, 85, 122, 0.14);
+}
+
+.list-tab-card.active.theme-plum {
+  border-color: var(--plum);
+  box-shadow: 0 4px 14px rgba(122, 68, 88, 0.14);
+}
+
 .list-tab-name {
   font-size: 12.5px;
   font-weight: 600;
@@ -695,6 +713,14 @@ img {
 
 .list-tab-card.theme-jade .list-tab-count strong {
   color: var(--jade);
+}
+
+.list-tab-card.theme-indigo .list-tab-count strong {
+  color: var(--indigo);
+}
+
+.list-tab-card.theme-plum .list-tab-count strong {
+  color: var(--plum);
 }
 
 /* Progress Card */
@@ -738,6 +764,14 @@ img {
   color: var(--jade);
 }
 
+.progress-banner.theme-indigo .progress-banner-stat {
+  color: var(--indigo);
+}
+
+.progress-banner.theme-plum .progress-banner-stat {
+  color: var(--plum);
+}
+
 .progress-track {
   width: 100%;
   height: 6px;
@@ -760,6 +794,14 @@ img {
 
 .progress-banner.theme-jade .progress-fill {
   background: var(--jade);
+}
+
+.progress-banner.theme-indigo .progress-fill {
+  background: var(--indigo);
+}
+
+.progress-banner.theme-plum .progress-fill {
+  background: var(--plum);
 }
 
 .progress-banner-sub {

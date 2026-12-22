@@ -48,6 +48,34 @@ export const HERITAGE_LISTS: HeritageListMeta[] = [
       group3: '大区',
     },
   },
+  {
+    id: 'japan-kokuhou',
+    name: '日本国宝名录',
+    shortName: '日本国宝',
+    subtitle: '日本文化厅正式指定国宝完整名录（建造物及美术工艺品八大门类，更新至 2026）',
+    totalCount: 1151,
+    dataUrl: './data/japan-kokuhou.json',
+    theme: 'indigo',
+    filterLabels: {
+      group1: '都道府县',
+      group2: '门类',
+      group3: '时代',
+    },
+  },
+  {
+    id: 'korea-gukbo',
+    name: '韩国国宝名录',
+    shortName: '韩国国宝',
+    subtitle: '韩国国家遗产厅正式指定国宝完整名录（含2021年取消编号制后至2025年新指定项）',
+    totalCount: 366,
+    dataUrl: './data/korea-gukbo.json',
+    theme: 'plum',
+    filterLabels: {
+      group1: '地区',
+      group2: '类别',
+      group3: '指定年代',
+    },
+  },
 ];
 
 export const LIST_META_MAP: Record<string, HeritageListMeta> = Object.fromEntries(
