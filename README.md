@@ -12,16 +12,13 @@
 - **双向关联与自动打卡**：发九宫格时可跨名录搜索并绑定任意多个词条，发布即自动点亮对应词条为「已打卡」；在名录页点进任意词条可查看所有引用它的历史动态，并可一键带入词条发新动态。
 - **本机备份与恢复**：一键打包导出包含所有动态、打卡记录与照片的 `.zip` 备份文件至 iPhone「文件 / iCloud 云盘」，随时可合并导入或全量恢复。
 
-## 部署到腾讯云 EdgeOne Makers（国内裸连免费）
+## 在线访问与 iPhone 安装（GitHub Pages 永久免费）
 
-1. 打开 [https://pages.edgeone.ai/zh](https://pages.edgeone.ai/zh) 并登录，点击「新建项目 / 绑定 GitHub」。
-2. 选择本仓库 `mochavic-maker/xunji-heritage`（私有仓库可直接绑定，无需改公开）。
-3. 构建参数保持默认或填写：
-   - **框架预设**：Vite
-   - **构建命令**：`npm run build`
-   - **输出目录**：`dist`
-4. 点击「部署」，完成后会获得一个免费的 HTTPS 访问网址。
-5. 用 iPhone **Safari** 打开该网址 → 点击底部「分享」按钮 → 选择「**添加到主屏幕**」即可作为全屏离线 App 使用。
+本项目已配置 GitHub Actions 自动构建并发布至 GitHub Pages：
+
+- 永久访问地址：**`https://mochavic-maker.github.io/xunji-heritage/`**
+- 用 iPhone **Safari** 打开上述网址 → 点击底部「分享」按钮 → 选择「**添加到主屏幕**」即可作为全屏离线 App 使用。
+- 首次加载完成后，全部界面与 6,576 条名录会通过 Service Worker 缓存到本机，日常打卡、发九宫格均支持离线秒开。
 
 ## 后续扩展新名录
 
