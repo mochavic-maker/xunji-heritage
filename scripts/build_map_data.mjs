@@ -10,7 +10,7 @@ import path from 'node:path';
 import { geoArea, geoCentroid } from 'd3-geo';
 import { topology } from 'topojson-server';
 import * as topojsonSimplify from 'topojson-simplify';
-import { feature, quantize } from 'topojson-client';
+import { feature, merge, quantize } from 'topojson-client';
 
 const OUT_DIR = path.resolve('public/data/map');
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -319,6 +319,106 @@ const COUNTRY_CHILD_TYPE = {
   '554': '大区',
 };
 
+/**
+ * Official 2025 Vietnam Provincial Reform (Resolution 202/2025/QH15, effective 2025-07-01):
+ * Consolidates 63 former provinces/cities into 34 provincial-level units (6 centrally-run cities + 28 provinces).
+ * Format: [newCode, zhName, enName, formerIso3166_2Codes[]]
+ */
+const VIETNAM_2025_UNITS = [
+  // 6 Centrally-run Cities
+  ['VN-HN', '河内市', 'Hanoi', ['VN-HN']],
+  ['VN-HP', '海防市', 'Hai Phong (incl. Hai Duong)', ['VN-HP', 'VN-61']],
+  ['VN-26', '顺化市', 'Hue', ['VN-26']],
+  ['VN-DN', '岘港市', 'Da Nang (incl. Quang Nam)', ['VN-DN', 'VN-27']],
+  ['VN-SG', '胡志明市', 'Ho Chi Minh City (incl. Binh Duong, Ba Ria-Vung Tau)', ['VN-SG', 'VN-43', 'VN-57']],
+  ['VN-CT', '芹苴市', 'Can Tho (incl. Soc Trang, Hau Giang)', ['VN-CT', 'VN-52', 'VN-73']],
+  // 11 Unchanged Provinces (9 provinces + Hanoi & Hue above = 11 unchanged total)
+  ['VN-04', '高平省', 'Cao Bang', ['VN-04']],
+  ['VN-71', '奠边省', 'Dien Bien', ['VN-71']],
+  ['VN-23', '河静省', 'Ha Tinh', ['VN-23']],
+  ['VN-01', '莱州省', 'Lai Chau', ['VN-01']],
+  ['VN-09', '谅山省', 'Lang Son', ['VN-09']],
+  ['VN-22', '乂安省', 'Nghe An', ['VN-22']],
+  ['VN-13', '广宁省', 'Quang Ninh', ['VN-13']],
+  ['VN-05', '山罗省', 'Son La', ['VN-05']],
+  ['VN-21', '清化省', 'Thanh Hoa', ['VN-21']],
+  // 19 Merged Provinces
+  ['VN-07', '宣光省', 'Tuyen Quang (incl. Ha Giang)', ['VN-03', 'VN-07']],
+  ['VN-02', '老街省', 'Lao Cai (incl. Yen Bai)', ['VN-06', 'VN-02']],
+  ['VN-69', '太原省', 'Thai Nguyen (incl. Bac Kan)', ['VN-53', 'VN-69']],
+  ['VN-68', '富寿省', 'Phu Tho (incl. Vinh Phuc, Hoa Binh)', ['VN-70', 'VN-14', 'VN-68']],
+  ['VN-56', '北宁省', 'Bac Ninh (incl. Bac Giang)', ['VN-54', 'VN-56']],
+  ['VN-66', '兴安省', 'Hung Yen (incl. Thai Binh)', ['VN-20', 'VN-66']],
+  ['VN-18', '宁平省', 'Ninh Binh (incl. Ha Nam, Nam Dinh)', ['VN-63', 'VN-67', 'VN-18']],
+  ['VN-25', '广治省', 'Quang Tri (incl. Quang Binh)', ['VN-24', 'VN-25']],
+  ['VN-29', '广义省', 'Quang Ngai (incl. Kon Tum)', ['VN-28', 'VN-29']],
+  ['VN-30', '嘉莱省', 'Gia Lai (incl. Binh Dinh)', ['VN-31', 'VN-30']],
+  ['VN-34', '庆和省', 'Khanh Hoa (incl. Ninh Thuan)', ['VN-36', 'VN-34']],
+  ['VN-35', '林同省', 'Lam Dong (incl. Dak Nong, Binh Thuan)', ['VN-72', 'VN-40', 'VN-35']],
+  ['VN-33', '多乐省', 'Dak Lak (incl. Phu Yen)', ['VN-32', 'VN-33']],
+  ['VN-39', '同奈省', 'Dong Nai (incl. Binh Phuoc)', ['VN-58', 'VN-39']],
+  ['VN-37', '西宁省', 'Tay Ninh (incl. Long An)', ['VN-41', 'VN-37']],
+  ['VN-49', '永隆省', 'Vinh Long (incl. Ben Tre, Tra Vinh)', ['VN-50', 'VN-51', 'VN-49']],
+  ['VN-45', '同塔省', 'Dong Thap (incl. Tien Giang)', ['VN-46', 'VN-45']],
+  ['VN-59', '金瓯省', 'Ca Mau (incl. Bac Lieu)', ['VN-55', 'VN-59']],
+  ['VN-44', '安江省', 'An Giang (incl. Kien Giang)', ['VN-47', 'VN-44']],
+];
+
+function mergeVietnam2025(vnOldFeatures) {
+  const vnTopo = topology({ vn: { type: 'FeatureCollection', features: vnOldFeatures } });
+  const geomsByCode = new Map();
+  for (const g of vnTopo.objects.vn.geometries) {
+    geomsByCode.set(g.properties.code, g);
+  }
+
+  const mergedFeatures = [];
+  const usedCodes = new Set();
+
+  for (const [newCode, zhName, enName, oldCodes] of VIETNAM_2025_UNITS) {
+    const matched = [];
+    for (const c of oldCodes) {
+      const g = geomsByCode.get(c);
+      if (!g) throw new Error(`Missing old Vietnam province geometry: ${c} for ${zhName}`);
+      matched.push(g);
+      usedCodes.add(c);
+    }
+
+    const mergedGeom = fixD3Geometry(merge(vnTopo, matched));
+    const centroid = geoCentroid({ type: 'Feature', properties: {}, geometry: mergedGeom });
+    const center =
+      Number.isFinite(centroid[0]) && Number.isFinite(centroid[1])
+        ? [Number(centroid[0].toFixed(3)), Number(centroid[1].toFixed(3))]
+        : null;
+
+    mergedFeatures.push({
+      type: 'Feature',
+      id: `adm1:${newCode}`,
+      properties: {
+        id: `adm1:${newCode}`,
+        code: newCode,
+        countryCode: '704',
+        parentId: 'world:704',
+        parentName: '越南',
+        continent: '亚洲',
+        flag: '🇻🇳',
+        name: zhName,
+        nameEn: enName,
+        level: 'admin1',
+        center,
+      },
+      geometry: mergedGeom,
+    });
+  }
+
+  if (usedCodes.size !== vnOldFeatures.length) {
+    const unused = vnOldFeatures.map((f) => f.properties.code).filter((c) => !usedCodes.has(c));
+    throw new Error(`Vietnam 2025 merge missed old provinces: ${unused.join(', ')}`);
+  }
+
+  console.log(`Vietnam 2025 reform: topologically merged ${vnOldFeatures.length} -> ${mergedFeatures.length} provincial units`);
+  return mergedFeatures;
+}
+
 function buildWorldAdmin1() {
   const cleanedPath = '/tmp/map_raw/world_admin1/cleaned_admin1.json';
   if (!fs.existsSync(cleanedPath)) {
@@ -328,7 +428,7 @@ function buildWorldAdmin1() {
 
   // Group features by countryCode so TopoJSON objects are keyed by countryCode (instant lazy decode per country!)
   const grouped = {};
-  const countsByCountry = {};
+  const vnRawFeatures = [];
 
   for (const f of raw.features) {
     const p = f.properties;
@@ -357,11 +457,23 @@ function buildWorldAdmin1() {
       geometry: fixD3Geometry(f.geometry),
     };
 
+    if (cc === '704') {
+      vnRawFeatures.push(fixedFeat);
+      continue;
+    }
+
     if (!grouped[cc]) {
       grouped[cc] = { type: 'FeatureCollection', features: [] };
     }
     grouped[cc].features.push(fixedFeat);
-    countsByCountry[cc] = (countsByCountry[cc] || 0) + 1;
+  }
+
+  // Replace Vietnam (704) with the official 2025 34-province topologically merged boundaries
+  if (vnRawFeatures.length > 0) {
+    grouped['704'] = {
+      type: 'FeatureCollection',
+      features: mergeVietnam2025(vnRawFeatures),
+    };
   }
 
   // Only keep countries that actually have >= 2 admin-1 divisions (single-unit microstates like Vatican/Monaco don't need an admin1 layer)
@@ -377,7 +489,7 @@ function buildWorldAdmin1() {
 
   const topoRaw = topology(filteredGrouped);
   const pre = topojsonSimplify.presimplify(topoRaw);
-  // Keep 22% highest-weight vertices (~2.3MB raw / ~600KB gzipped) with crisp worldwide borders
+  // Keep 22% highest-weight vertices (~3.1MB raw / ~750KB gzipped) with crisp worldwide borders
   const simp = topojsonSimplify.simplify(pre, topojsonSimplify.quantile(pre, 0.22));
   const q = quantize(simp, 5e4);
 
@@ -483,12 +595,29 @@ function buildChina() {
     const name = p.name;
     const isMunicipality = MUNICIPALITIES.has(adcode);
     const isSar = SARS.has(adcode);
-    const childType = isMunicipality ? '区县' : isSar ? '分区' : '地级市';
+    const isTaiwan = adcode === '710000';
+    const childType = isMunicipality ? '区县' : isSar ? '分区' : isTaiwan ? '县市' : '地级市';
 
-    // Load child cities / municipality districts
+    // Load child cities / municipality districts / Taiwan counties & cities
     const childPath = `/tmp/map_raw/china/${adcode}_full.json`;
     let childCount = 0;
-    if (fs.existsSync(childPath)) {
+
+    if (isTaiwan) {
+      const twPath = '/tmp/map_raw/world_admin1/taiwan_counties.json';
+      if (fs.existsSync(twPath)) {
+        const twGeo = JSON.parse(fs.readFileSync(twPath, 'utf8'));
+        for (const tf of twGeo.features || []) {
+          if (!tf.geometry || !['Polygon', 'MultiPolygon'].includes(tf.geometry.type)) continue;
+          childCount++;
+          cityFeatures.push({
+            type: 'Feature',
+            id: tf.id,
+            properties: tf.properties,
+            geometry: fixD3Geometry(tf.geometry),
+          });
+        }
+      }
+    } else if (fs.existsSync(childPath)) {
       const childGeo = JSON.parse(fs.readFileSync(childPath, 'utf8'));
       for (const cf of childGeo.features || []) {
         const cp = cf.properties || {};
@@ -552,7 +681,7 @@ function buildChina() {
   fs.writeFileSync(provOut, JSON.stringify(provQ));
   console.log(`china-provinces.topo.json: ${provFeatures.length} provinces, ${(fs.statSync(provOut).size / 1024).toFixed(1)} KB`);
 
-  // Convert China cities & municipality/SAR districts with 1e5 precision so HK/MO/BJ districts stay razor-sharp at 200x zoom
+  // Convert China cities & municipality/SAR/Taiwan districts with 1e5 precision so HK/MO/BJ/TW stay razor-sharp at 200x zoom
   const cityTopoRaw = topology({ cities: { type: 'FeatureCollection', features: cityFeatures } });
   const cityPre = topojsonSimplify.presimplify(cityTopoRaw);
   const citySimp = topojsonSimplify.simplify(cityPre, topojsonSimplify.quantile(cityPre, 0.85));

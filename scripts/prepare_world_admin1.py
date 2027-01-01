@@ -66,13 +66,52 @@ def main() -> None:
         geo = json.load(f)
 
     out = []
+    taiwan_out = []
     seen_ids: set[str] = set()
     unmapped: set[tuple[str, str | None]] = set()
 
     for idx, feat in enumerate(geo["features"]):
         p = feat.get("properties") or {}
         a2 = p.get("iso_a2") or ""
-        if a2 in ("CN", "TW", "HK", "MO"):
+        geom = feat.get("geometry")
+        if not geom or geom.get("type") not in ("Polygon", "MultiPolygon"):
+            continue
+
+        if a2 == "TW":
+            name_en = (p.get("name") or "").strip()
+            name_zh = clean_zh(p.get("name_zh"), name_en)
+            if not name_zh:
+                continue
+            raw_code = (p.get("iso_3166_2") or f"TW-{idx}").strip()
+            code = re.sub(r"[^A-Za-z0-9_-]", "", raw_code)
+            lat = p.get("latitude")
+            lon = p.get("longitude")
+            center = (
+                [round(float(lon), 3), round(float(lat), 3)]
+                if (lat is not None and lon is not None)
+                else None
+            )
+            taiwan_out.append(
+                {
+                    "type": "Feature",
+                    "id": f"cn:{code}",
+                    "properties": {
+                        "id": f"cn:{code}",
+                        "adcode": code,
+                        "name": name_zh,
+                        "nameEn": name_en,
+                        "parentId": "cn:710000",
+                        "parentCode": "710000",
+                        "parentName": "台湾省",
+                        "level": "city",
+                        "center": center,
+                    },
+                    "geometry": geom,
+                }
+            )
+            continue
+
+        if a2 in ("CN", "HK", "MO"):
             continue
         num = A2_TO_NUM.get(a2)
         if not num:
@@ -81,9 +120,6 @@ def main() -> None:
         name_en = (p.get("name") or "").strip()
         name_zh = clean_zh(p.get("name_zh"), name_en)
         if not name_en or not name_zh:
-            continue
-        geom = feat.get("geometry")
-        if not geom or geom.get("type") not in ("Polygon", "MultiPolygon"):
             continue
 
         raw_code = (p.get("iso_3166_2") or p.get("adm1_code") or f"{a2}-{idx}").strip()
@@ -122,8 +158,13 @@ def main() -> None:
     with open("/tmp/map_raw/world_admin1/cleaned_admin1.json", "w", encoding="utf-8") as f:
         json.dump({"type": "FeatureCollection", "features": out}, f, ensure_ascii=False)
 
+    with open("/tmp/map_raw/world_admin1/taiwan_counties.json", "w", encoding="utf-8") as f:
+        json.dump({"type": "FeatureCollection", "features": taiwan_out}, f, ensure_ascii=False)
+
     countries = {x["properties"]["countryCode"] for x in out}
-    print(f"Cleaned {len(out)} foreign admin-1 features across {len(countries)} countries")
+    print(
+        f"Cleaned {len(out)} foreign admin-1 features across {len(countries)} countries + {len(taiwan_out)} Taiwan counties/cities"
+    )
     print("Unmapped:", unmapped)
 
 

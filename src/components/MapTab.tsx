@@ -963,6 +963,10 @@ export const MapTab: React.FC = () => {
               {showChinaProvinces && (
                 <g className="map-layer-china-provinces">
                   {bundle.provinces.map((p) => {
+                    // When Taiwan is expanded into its 21 counties/cities, hide the DataV base outline to avoid coastline mismatch
+                    if (p.id === 'cn:710000' && (expandedProvinceId === 'cn:710000' || showAllChinaCities)) {
+                      return null;
+                    }
                     const isSelected = selectedRegionId === p.id;
                     const isExpanded = expandedProvinceId === p.id;
                     const isChinaSelected = selectedRegionId === 'world:156';
