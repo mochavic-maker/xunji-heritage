@@ -63,10 +63,20 @@ export interface CheckinRecord {
   source: 'manual' | 'post';
 }
 
+export type MapMarkStatus = 'been' | 'lived' | 'want';
+
+export interface MapMarkRecord {
+  /** Region ID: "world:156", "cn:370000" (province), "cn:370200" (city), "cn:110105" (municipality district) */
+  regionId: string;
+  status: MapMarkStatus;
+  updatedAt: number;
+}
+
 export interface StorageStats {
   postCount: number;
   photoCount: number;
   checkinCount: number;
+  mapMarkCount: number;
   photoBytes: number;
   quotaBytes?: number;
   usageBytes?: number;

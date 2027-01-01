@@ -57,7 +57,7 @@ export const SettingsSheet: React.FC = () => {
       const freshStats = await getStorageStats();
       setStats(freshStats);
       showToast(
-        `已恢复 ${res.postCount} 条动态、${res.photoCount} 张照片、${res.checkinCount} 处打卡`
+        `已恢复 ${res.postCount} 条动态、${res.photoCount} 张照片、${res.checkinCount} 处名录、${res.mapMarkCount} 处足迹`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '导入失败，请检查备份文件');
@@ -90,7 +90,7 @@ export const SettingsSheet: React.FC = () => {
         </div>
 
         <div className="sheet-body">
-          <div className="stat-cards-grid">
+          <div className="stat-cards-grid stat-cards-grid-4">
             <div className="stat-card">
               <div className="stat-card-num">{stats?.postCount ?? '—'}</div>
               <div className="stat-card-label">动态条数</div>
@@ -101,7 +101,11 @@ export const SettingsSheet: React.FC = () => {
             </div>
             <div className="stat-card">
               <div className="stat-card-num">{stats?.checkinCount ?? '—'}</div>
-              <div className="stat-card-label">已打卡处</div>
+              <div className="stat-card-label">名录打卡</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-card-num">{stats?.mapMarkCount ?? '—'}</div>
+              <div className="stat-card-label">地图足迹</div>
             </div>
           </div>
 

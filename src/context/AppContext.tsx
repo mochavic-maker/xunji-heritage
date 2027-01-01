@@ -3,12 +3,23 @@ import { HERITAGE_LISTS, loadAllLists } from '../data/listRegistry';
 import {
   deletePost as dbDeletePost,
   getAllCheckins,
+  getAllMapMarks,
   getAllPosts,
   requestPersistentStorage,
   savePost as dbSavePost,
+  setMapMark as dbSetMapMark,
   toggleCheckin as dbToggleCheckin,
 } from '../lib/db';
-import type { CheckinRecord, HeritageItem, PhotoRecord, PostRecord } from '../types/heritage';
+import type {
+  CheckinRecord,
+  HeritageItem,
+  MapMarkRecord,
+  MapMarkStatus,
+  PhotoRecord,
+  PostRecord,
+} from '../types/heritage';
+
+export type ActiveTab = 'feed' | 'lists' | 'map';
 
 export interface LightboxState {
   photoIds: string[];
@@ -31,6 +42,7 @@ interface AppContextValue {
   // User data (IndexedDB)
   posts: PostRecord[];
   checkins: Record<string, CheckinRecord>;
+  mapMarks: Record<string, MapMarkRecord>;
   postsByItemId: Record<string, PostRecord[]>;
   dataReady: boolean;
 
@@ -39,10 +51,11 @@ interface AppContextValue {
   savePost: (post: PostRecord, newPhotos?: PhotoRecord[], removedPhotoIds?: string[]) => Promise<void>;
   deletePost: (postId: string) => Promise<void>;
   toggleCheckin: (itemId: string) => Promise<void>;
+  setMapMark: (regionId: string, status: MapMarkStatus | null) => Promise<void>;
 
   // Global overlays & cross-tab navigation
-  activeTab: 'feed' | 'lists';
-  setActiveTab: (tab: 'feed' | 'lists') => void;
+  activeTab: ActiveTab;
+  setActiveTab: (tab: ActiveTab) => void;
   selectedItemId: string | null;
   openItemDetail: (itemId: string) => void;
   closeItemDetail: () => void;
@@ -67,9 +80,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [posts, setPosts] = useState<PostRecord[]>([]);
   const [checkins, setCheckins] = useState<Record<string, CheckinRecord>>({});
+  const [mapMarks, setMapMarks] = useState<Record<string, MapMarkRecord>>({});
   const [dataReady, setDataReady] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'feed' | 'lists'>('feed');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [composerState, setComposerState] = useState<ComposerLaunchState | null>(null);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
@@ -87,9 +101,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [toastMessage]);
 
   const refreshUserData = useCallback(async () => {
-    const [loadedPosts, loadedCheckins] = await Promise.all([getAllPosts(), getAllCheckins()]);
+    const [loadedPosts, loadedCheckins, loadedMapMarks] = await Promise.all([
+      getAllPosts(),
+      getAllCheckins(),
+      getAllMapMarks(),
+    ]);
     setPosts(loadedPosts);
     setCheckins(loadedCheckins);
+    setMapMarks(loadedMapMarks);
     setDataReady(true);
   }, []);
 
@@ -168,6 +187,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
+  const setMapMark = useCallback(async (regionId: string, status: MapMarkStatus | null) => {
+    const next = await dbSetMapMark(regionId, status);
+    setMapMarks((prev) => {
+      const copy = { ...prev };
+      if (next) copy[regionId] = next;
+      else delete copy[regionId];
+      return copy;
+    });
+  }, []);
+
   const openItemDetail = useCallback((itemId: string) => {
     setSelectedItemId(itemId);
   }, []);
@@ -200,12 +229,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     listsError,
     posts,
     checkins,
+    mapMarks,
     postsByItemId,
     dataReady,
     refreshUserData,
     savePost,
     deletePost,
     toggleCheckin,
+    setMapMark,
     activeTab,
     setActiveTab,
     selectedItemId,

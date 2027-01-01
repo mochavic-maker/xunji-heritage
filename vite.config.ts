@@ -19,6 +19,9 @@ export default defineConfig({
         'data/world-heritage.json',
         'data/japan-kokuhou.json',
         'data/korea-gukbo.json',
+        'data/map/world.topo.json',
+        'data/map/china-provinces.topo.json',
+        'data/map/china-cities.topo.json',
       ],
       manifest: {
         name: '寻迹 · 文物与世界遗产打卡手账',

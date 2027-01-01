@@ -1,6 +1,13 @@
 import JSZip from 'jszip';
-import type { CheckinRecord, PhotoRecord, PostRecord } from '../types/heritage';
-import { getAllCheckins, getAllPhotos, getAllPosts, mergeImportedData, replaceAllData } from './db';
+import type { CheckinRecord, MapMarkRecord, PhotoRecord, PostRecord } from '../types/heritage';
+import {
+  getAllCheckins,
+  getAllMapMarks,
+  getAllPhotos,
+  getAllPosts,
+  mergeImportedData,
+  replaceAllData,
+} from './db';
 
 interface BackupPhotoMeta {
   id: string;
@@ -12,28 +19,32 @@ interface BackupPhotoMeta {
 
 interface BackupManifest {
   app: 'xunji-heritage';
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
   posts: PostRecord[];
   checkins: CheckinRecord[];
+  mapMarks?: MapMarkRecord[];
   photos: BackupPhotoMeta[];
 }
 
 export async function exportFullBackupZip(): Promise<{ filename: string; blob: Blob }> {
-  const [posts, photos, checkinsMap] = await Promise.all([
+  const [posts, photos, checkinsMap, mapMarksMap] = await Promise.all([
     getAllPosts(),
     getAllPhotos(),
     getAllCheckins(),
+    getAllMapMarks(),
   ]);
   const checkins = Object.values(checkinsMap);
+  const mapMarks = Object.values(mapMarksMap);
 
   const zip = new JSZip();
   const manifest: BackupManifest = {
     app: 'xunji-heritage',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     posts,
     checkins,
+    mapMarks,
     photos: photos.map((p) => ({
       id: p.id,
       width: p.width,
@@ -80,7 +91,7 @@ export function triggerFileDownload(blob: Blob, filename: string): void {
 export async function importFullBackupZip(
   file: File,
   mode: 'merge' | 'replace'
-): Promise<{ postCount: number; photoCount: number; checkinCount: number }> {
+): Promise<{ postCount: number; photoCount: number; checkinCount: number; mapMarkCount: number }> {
   const zip = await JSZip.loadAsync(file);
   const manifestFile = zip.file('manifest.json');
   if (!manifestFile) {
@@ -118,6 +129,7 @@ export async function importFullBackupZip(
   const payload = {
     posts: manifest.posts || [],
     checkins: manifest.checkins || [],
+    mapMarks: Array.isArray(manifest.mapMarks) ? manifest.mapMarks : [],
     photos,
   };
 
@@ -131,5 +143,6 @@ export async function importFullBackupZip(
     postCount: payload.posts.length,
     photoCount: photos.length,
     checkinCount: payload.checkins.length,
+    mapMarkCount: payload.mapMarks.length,
   };
 }

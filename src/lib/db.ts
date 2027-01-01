@@ -1,5 +1,12 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { CheckinRecord, PhotoRecord, PostRecord, StorageStats } from '../types/heritage';
+import type {
+  CheckinRecord,
+  MapMarkRecord,
+  MapMarkStatus,
+  PhotoRecord,
+  PostRecord,
+  StorageStats,
+} from '../types/heritage';
 
 interface XunjiDBSchema extends DBSchema {
   posts: {
@@ -15,10 +22,14 @@ interface XunjiDBSchema extends DBSchema {
     key: string;
     value: CheckinRecord;
   };
+  mapMarks: {
+    key: string;
+    value: MapMarkRecord;
+  };
 }
 
 const DB_NAME = 'xunji-heritage-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase<XunjiDBSchema>> | null = null;
 
@@ -35,6 +46,9 @@ export function getDB(): Promise<IDBPDatabase<XunjiDBSchema>> {
         }
         if (!db.objectStoreNames.contains('checkins')) {
           db.createObjectStore('checkins', { keyPath: 'itemId' });
+        }
+        if (!db.objectStoreNames.contains('mapMarks')) {
+          db.createObjectStore('mapMarks', { keyPath: 'regionId' });
         }
       },
     });
@@ -161,14 +175,41 @@ export async function toggleCheckin(itemId: string): Promise<CheckinRecord | nul
   return next;
 }
 
+// ---- Map Marks ----
+
+export async function getAllMapMarks(): Promise<Record<string, MapMarkRecord>> {
+  const db = await getDB();
+  const rows = await db.getAll('mapMarks');
+  return Object.fromEntries(rows.map((r) => [r.regionId, r]));
+}
+
+export async function setMapMark(
+  regionId: string,
+  status: MapMarkStatus | null
+): Promise<MapMarkRecord | null> {
+  const db = await getDB();
+  if (!status) {
+    await db.delete('mapMarks', regionId);
+    return null;
+  }
+  const next: MapMarkRecord = {
+    regionId,
+    status,
+    updatedAt: Date.now(),
+  };
+  await db.put('mapMarks', next);
+  return next;
+}
+
 // ---- Storage stats & Bulk replace ----
 
 export async function getStorageStats(): Promise<StorageStats> {
   const db = await getDB();
-  const [posts, photos, checkins] = await Promise.all([
+  const [posts, photos, checkins, mapMarks] = await Promise.all([
     db.getAll('posts'),
     db.getAll('photos'),
     db.getAll('checkins'),
+    db.getAll('mapMarks'),
   ]);
   const photoBytes = photos.reduce((acc, p) => acc + (p.sizeBytes || 0), 0);
 
@@ -193,6 +234,7 @@ export async function getStorageStats(): Promise<StorageStats> {
     postCount: posts.length,
     photoCount: photos.length,
     checkinCount: checkins.length,
+    mapMarkCount: mapMarks.length,
     photoBytes,
     quotaBytes,
     usageBytes,
@@ -204,13 +246,15 @@ export async function replaceAllData(data: {
   posts: PostRecord[];
   photos: PhotoRecord[];
   checkins: CheckinRecord[];
+  mapMarks?: MapMarkRecord[];
 }): Promise<void> {
   const db = await getDB();
-  const tx = db.transaction(['posts', 'photos', 'checkins'], 'readwrite');
+  const tx = db.transaction(['posts', 'photos', 'checkins', 'mapMarks'], 'readwrite');
   await Promise.all([
     tx.objectStore('posts').clear(),
     tx.objectStore('photos').clear(),
     tx.objectStore('checkins').clear(),
+    tx.objectStore('mapMarks').clear(),
   ]);
   for (const p of data.photos) {
     await tx.objectStore('photos').put(p);
@@ -221,6 +265,9 @@ export async function replaceAllData(data: {
   for (const c of data.checkins) {
     await tx.objectStore('checkins').put(c);
   }
+  for (const m of data.mapMarks || []) {
+    await tx.objectStore('mapMarks').put(m);
+  }
   await tx.done;
 }
 
@@ -228,9 +275,10 @@ export async function mergeImportedData(data: {
   posts: PostRecord[];
   photos: PhotoRecord[];
   checkins: CheckinRecord[];
+  mapMarks?: MapMarkRecord[];
 }): Promise<void> {
   const db = await getDB();
-  const tx = db.transaction(['posts', 'photos', 'checkins'], 'readwrite');
+  const tx = db.transaction(['posts', 'photos', 'checkins', 'mapMarks'], 'readwrite');
   for (const p of data.photos) {
     await tx.objectStore('photos').put(p);
   }
@@ -241,6 +289,12 @@ export async function mergeImportedData(data: {
     const existing = await tx.objectStore('checkins').get(c.itemId);
     if (!existing) {
       await tx.objectStore('checkins').put(c);
+    }
+  }
+  for (const m of data.mapMarks || []) {
+    const existing = await tx.objectStore('mapMarks').get(m.regionId);
+    if (!existing) {
+      await tx.objectStore('mapMarks').put(m);
     }
   }
   await tx.done;
