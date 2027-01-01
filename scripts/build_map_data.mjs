@@ -586,6 +586,8 @@ function buildChina() {
   const provFeatures = [];
   const cityFeatures = [];
 
+  const provMetaByAdcode = new Map();
+
   for (const f of provRaw.features) {
     const p = f.properties || {};
     const adcode = String(p.adcode || '');
@@ -653,35 +655,22 @@ function buildChina() {
       ? [Number(rawCenter[0].toFixed(3)), Number(rawCenter[1].toFixed(3))]
       : null;
 
-    provFeatures.push({
-      type: 'Feature',
+    provMetaByAdcode.set(adcode, {
       id: `cn:${adcode}`,
-      properties: {
-        id: `cn:${adcode}`,
-        adcode,
-        name,
-        parentId: 'world:156',
-        level: 'province',
-        isMunicipality,
-        isSar,
-        childType,
-        childCount,
-        center,
-      },
-      geometry: fixD3Geometry(f.geometry),
+      adcode,
+      name,
+      parentId: 'world:156',
+      level: 'province',
+      isMunicipality,
+      isSar,
+      childType,
+      childCount,
+      center,
+      fallbackGeom: fixD3Geometry(f.geometry),
     });
   }
 
-  // Convert China provinces to simplified quantized TopoJSON
-  const provTopoRaw = topology({ provinces: { type: 'FeatureCollection', features: provFeatures } });
-  const provPre = topojsonSimplify.presimplify(provTopoRaw);
-  const provSimp = topojsonSimplify.simplify(provPre, topojsonSimplify.quantile(provPre, 0.76));
-  const provQ = quantize(provSimp, 1e5);
-  const provOut = path.join(OUT_DIR, 'china-provinces.topo.json');
-  fs.writeFileSync(provOut, JSON.stringify(provQ));
-  console.log(`china-provinces.topo.json: ${provFeatures.length} provinces, ${(fs.statSync(provOut).size / 1024).toFixed(1)} KB`);
-
-  // Convert China cities & municipality/SAR/Taiwan districts with 1e5 precision so HK/MO/BJ/TW stay razor-sharp at 200x zoom
+  // 1. Build simplified & quantized china-cities TopoJSON first (1e5 precision)
   const cityTopoRaw = topology({ cities: { type: 'FeatureCollection', features: cityFeatures } });
   const cityPre = topojsonSimplify.presimplify(cityTopoRaw);
   const citySimp = topojsonSimplify.simplify(cityPre, topojsonSimplify.quantile(cityPre, 0.85));
@@ -689,6 +678,35 @@ function buildChina() {
   const cityOut = path.join(OUT_DIR, 'china-cities.topo.json');
   fs.writeFileSync(cityOut, JSON.stringify(cityQ));
   console.log(`china-cities.topo.json: ${cityFeatures.length} cities/districts, ${(fs.statSync(cityOut).size / 1024).toFixed(1)} KB`);
+
+  // 2. Derive EVERY province boundary directly by topologically merging its cities from cityQ!
+  //    This guarantees bit-for-bit identical outer borders between provinces and cities/districts (0 edge slivers at any zoom).
+  const geomsByParent = new Map();
+  for (const g of cityQ.objects.cities.geometries) {
+    const pcode = g.properties.parentCode;
+    if (!geomsByParent.has(pcode)) geomsByParent.set(pcode, []);
+    geomsByParent.get(pcode).push(g);
+  }
+
+  for (const [adcode, meta] of provMetaByAdcode.entries()) {
+    const childGeoms = geomsByParent.get(adcode) || [];
+    const { fallbackGeom, ...props } = meta;
+    const mergedGeom =
+      childGeoms.length > 0 ? fixD3Geometry(merge(cityQ, childGeoms)) : fallbackGeom;
+    provFeatures.push({
+      type: 'Feature',
+      id: props.id,
+      properties: props,
+      geometry: mergedGeom,
+    });
+  }
+
+  // Quantize derived provinces onto the exact same grid (no extra destructive simplification on shared borders)
+  const provTopoRaw = topology({ provinces: { type: 'FeatureCollection', features: provFeatures } });
+  const provQ = quantize(provTopoRaw, 1e5);
+  const provOut = path.join(OUT_DIR, 'china-provinces.topo.json');
+  fs.writeFileSync(provOut, JSON.stringify(provQ));
+  console.log(`china-provinces.topo.json: ${provFeatures.length} provinces (exact-merged from cities), ${(fs.statSync(provOut).size / 1024).toFixed(1)} KB`);
 }
 
 const admin1Counts = buildWorldAdmin1();

@@ -963,12 +963,13 @@ export const MapTab: React.FC = () => {
               {showChinaProvinces && (
                 <g className="map-layer-china-provinces">
                   {bundle.provinces.map((p) => {
-                    // When Taiwan is expanded into its 21 counties/cities, hide the DataV base outline to avoid coastline mismatch
-                    if (p.id === 'cn:710000' && (expandedProvinceId === 'cn:710000' || showAllChinaCities)) {
+                    // When a province's cities/districts are rendered in Layer 3, skip its Layer 2 base polygon
+                    // so derived province colors can never bleed around district/city edges at high zoom.
+                    const hasCities = (bundle.citiesByProvinceId[p.id]?.length || 0) > 0;
+                    if (hasCities && (expandedProvinceId === p.id || showAllChinaCities)) {
                       return null;
                     }
                     const isSelected = selectedRegionId === p.id;
-                    const isExpanded = expandedProvinceId === p.id;
                     const isChinaSelected = selectedRegionId === 'world:156';
                     const fill = fillById[p.id] || UNVISITED_FILL;
                     return (
@@ -979,13 +980,11 @@ export const MapTab: React.FC = () => {
                         stroke={
                           isSelected
                             ? '#0F172A'
-                            : isExpanded
-                              ? '#1E293B'
-                              : isChinaSelected
-                                ? '#334155'
-                                : '#7C93AA'
+                            : isChinaSelected
+                              ? '#334155'
+                              : '#7C93AA'
                         }
-                        strokeWidth={isSelected ? 2 : isExpanded ? 1.4 : isChinaSelected ? 0.95 : 0.7}
+                        strokeWidth={isSelected ? 2 : isChinaSelected ? 0.95 : 0.7}
                         vectorEffect="non-scaling-stroke"
                         className="map-region-path"
                         onClick={(e) => handleRegionTap(p, e)}
