@@ -1699,7 +1699,7 @@ img {
 }
 
 .map-zoom-controls.with-sheet {
-  bottom: calc(var(--tabbar-height) + var(--safe-bottom) + 235px);
+  bottom: calc(var(--tabbar-height) + var(--safe-bottom) + 285px);
 }
 
 .map-zoom-btn {
@@ -2427,5 +2427,180 @@ img {
   color: #0F172A;
   z-index: 2;
 }
+
+/* ============================================================
+   Region Heritage Items Summary Bar & Drawer
+   ============================================================ */
+
+.map-heritage-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: #FAF7F0;
+  border: 1px solid rgba(184, 59, 42, 0.16);
+  text-align: left;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+
+.map-heritage-bar:active {
+  transform: scale(0.985);
+  background: #F4EFE4;
+}
+
+.map-heritage-bar-left {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.map-heritage-bar-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-heritage-bar-icon {
+  color: var(--cinnabar);
+  flex-shrink: 0;
+}
+
+.map-heritage-checked-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: #3F7A1C;
+  background: rgba(116, 182, 74, 0.15);
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+}
+
+.map-heritage-bar-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.map-heritage-mini-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-heritage-mini-chip.theme-cinnabar {
+  background: var(--cinnabar-soft);
+  color: var(--cinnabar);
+}
+
+.map-heritage-mini-chip.theme-bronze {
+  background: var(--bronze-soft);
+  color: var(--bronze);
+}
+
+.map-heritage-mini-chip.theme-jade {
+  background: var(--jade-soft);
+  color: var(--jade);
+}
+
+.map-heritage-mini-chip.theme-indigo {
+  background: var(--indigo-soft);
+  color: var(--indigo);
+}
+
+.map-heritage-mini-chip.theme-plum {
+  background: var(--plum-soft);
+  color: var(--plum);
+}
+
+.map-heritage-bar-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  color: var(--cinnabar);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Region Heritage Modal */
+.map-heritage-modal-panel {
+  height: 85dvh;
+}
+
+.map-heritage-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.map-heritage-modal-flag {
+  font-size: 24px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.map-heritage-modal-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin-top: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-heritage-modal-controls {
+  padding: 10px 14px 8px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+
+.map-heritage-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.map-heritage-status-seg {
+  display: inline-flex;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.map-heritage-status-seg button {
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.map-heritage-status-seg button.active {
+  background: var(--ink-primary);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.heritage-list-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 
 

@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BookMarked,
   Check,
   ChevronDown,
   ChevronRight,
@@ -8,11 +9,13 @@ import {
   EyeOff,
   Globe2,
   Home,
+  Image as ImageIcon,
   MapPin,
   Search,
   Star,
   X,
 } from 'lucide-react';
+import { HERITAGE_LISTS, LIST_META_MAP } from '../data/listRegistry';
 import {
   getLevelLabel,
   type Admin1IndexEntry,
@@ -21,7 +24,13 @@ import {
   type MapRegionProps,
   type WorldAdmin1Store,
 } from '../data/mapLoader';
-import type { MapMarkRecord, MapMarkStatus } from '../types/heritage';
+import type {
+  CheckinRecord,
+  HeritageItem,
+  MapMarkRecord,
+  MapMarkStatus,
+  PostRecord,
+} from '../types/heritage';
 
 export const STATUS_CONFIG: Record<
   MapMarkStatus,
@@ -125,6 +134,9 @@ interface RegionBottomSheetProps {
   admin1Store: WorldAdmin1Store | null;
   region: MapRegionFeature;
   mapMarks: Record<string, MapMarkRecord>;
+  heritageItems: HeritageItem[];
+  checkins: Record<string, CheckinRecord>;
+  onOpenHeritageList: () => void;
   showChinaProvinces: boolean;
   onToggleChinaProvinces: () => void;
   expandedProvinceId: string | null;
@@ -142,6 +154,9 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
   admin1Store,
   region,
   mapMarks,
+  heritageItems,
+  checkins,
+  onOpenHeritageList,
   showChinaProvinces,
   onToggleChinaProvinces,
   expandedProvinceId,
@@ -154,6 +169,22 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
   onClose,
 }) => {
   const [childListOpen, setChildListOpen] = useState(false);
+
+  const heritageBreakdown = useMemo(() => {
+    const byList: Record<string, number> = {};
+    let checked = 0;
+    for (const item of heritageItems) {
+      byList[item.listId] = (byList[item.listId] || 0) + 1;
+      if (checkins[item.id]) checked++;
+    }
+    const chips = HERITAGE_LISTS.filter((m) => (byList[m.id] || 0) > 0).map((m) => ({
+      id: m.id,
+      shortName: m.shortName,
+      theme: m.theme,
+      count: byList[m.id],
+    }));
+    return { total: heritageItems.length, checked, chips };
+  }, [heritageItems, checkins]);
 
   const explicitStatus = mapMarks[region.id]?.status || null;
   const effective = useMemo(
@@ -452,6 +483,40 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* Heritage checklist items located inside this selected region */}
+      {heritageBreakdown.total > 0 && (
+        <button
+          id="map-open-region-heritage-btn"
+          type="button"
+          className="map-heritage-bar"
+          onClick={onOpenHeritageList}
+        >
+          <div className="map-heritage-bar-left">
+            <div className="map-heritage-bar-title">
+              <BookMarked size={14} className="map-heritage-bar-icon" />
+              <span>
+                本区收录名录 <strong>{heritageBreakdown.total}</strong> 项
+              </span>
+              {heritageBreakdown.checked > 0 && (
+                <span className="map-heritage-checked-pill">
+                  已打卡 {heritageBreakdown.checked}
+                </span>
+              )}
+            </div>
+            <div className="map-heritage-bar-chips">
+              {heritageBreakdown.chips.map((c) => (
+                <span key={c.id} className={`map-heritage-mini-chip theme-${c.theme}`}>
+                  {c.shortName} {c.count}
+                </span>
+              ))}
+            </div>
+          </div>
+          <span className="map-heritage-bar-cta">
+            查看 <ChevronRight size={14} />
+          </span>
+        </button>
       )}
     </section>
   );
@@ -890,3 +955,279 @@ export const MapStatsModal: React.FC<MapStatsModalProps> = ({
     </div>
   );
 };
+
+// ============================================================
+// 4. Region Heritage Items Drawer (All 5 Checklists in Selected Region)
+// ============================================================
+
+interface RegionHeritageModalProps {
+  open: boolean;
+  region: MapRegionFeature | null;
+  items: HeritageItem[];
+  checkins: Record<string, CheckinRecord>;
+  postsByItemId: Record<string, PostRecord[]>;
+  onToggleCheckin: (itemId: string) => Promise<void>;
+  onOpenItemDetail: (itemId: string) => void;
+  onClose: () => void;
+}
+
+const PAGE_SIZE = 60;
+
+export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
+  open,
+  region,
+  items,
+  checkins,
+  postsByItemId,
+  onToggleCheckin,
+  onOpenItemDetail,
+  onClose,
+}) => {
+  const [listFilter, setListFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'unchecked' | 'checked'>('all');
+  const [query, setQuery] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+
+  // Reset filters whenever region changes or modal opens
+  useEffect(() => {
+    if (open) {
+      setListFilter('all');
+      setStatusFilter('all');
+      setQuery('');
+      setVisibleLimit(PAGE_SIZE);
+    }
+  }, [open, region?.id]);
+
+  const listCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const item of items) {
+      map[item.listId] = (map[item.listId] || 0) + 1;
+    }
+    return map;
+  }, [items]);
+
+  const checkedTotal = useMemo(
+    () => items.reduce((acc, it) => acc + (checkins[it.id] ? 1 : 0), 0),
+    [items, checkins]
+  );
+
+  const availableLists = useMemo(
+    () => HERITAGE_LISTS.filter((m) => (listCounts[m.id] || 0) > 0),
+    [listCounts]
+  );
+
+  const filteredItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return items.filter((item) => {
+      if (listFilter !== 'all' && item.listId !== listFilter) return false;
+      const isChecked = Boolean(checkins[item.id]);
+      if (statusFilter === 'checked' && !isChecked) return false;
+      if (statusFilter === 'unchecked' && isChecked) return false;
+      if (q && !item._haystack.includes(q)) return false;
+      return true;
+    });
+  }, [items, listFilter, statusFilter, query, checkins]);
+
+  if (!open || !region) return null;
+
+  const isChinaSub = region.id.startsWith('cn:');
+  const flag = isChinaSub ? '🇨🇳' : region.props.flag || '🌐';
+  const titlePrefix = region.props.parentName ? `${region.props.parentName} · ` : '';
+  const visibleSlice = filteredItems.slice(0, visibleLimit);
+
+  return (
+    <div
+      id="map-region-heritage-modal"
+      className="sheet-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${region.props.name} 收录名录`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="sheet-panel map-heritage-modal-panel">
+        <div className="sheet-header">
+          <div className="map-heritage-modal-head">
+            <span className="map-heritage-modal-flag" aria-hidden="true">
+              {flag}
+            </span>
+            <div>
+              <h2 className="sheet-title">
+                {titlePrefix}
+                {region.props.name}
+              </h2>
+              <div className="map-heritage-modal-sub">
+                共收录 {items.length} 项名录 · 已打卡 {checkedTotal} 项
+              </div>
+            </div>
+          </div>
+
+          <button
+            id="map-region-heritage-close-btn"
+            type="button"
+            className="icon-btn"
+            aria-label="关闭区域名录"
+            onClick={onClose}
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="map-heritage-modal-controls">
+          {/* Checklist category tabs */}
+          <div className="map-stats-filters" style={{ marginBottom: 8 }}>
+            <button
+              type="button"
+              className={`map-stats-filter-pill ${listFilter === 'all' ? 'active' : ''}`}
+              onClick={() => {
+                setListFilter('all');
+                setVisibleLimit(PAGE_SIZE);
+              }}
+            >
+              全部 ({items.length})
+            </button>
+            {availableLists.map((meta) => (
+              <button
+                key={meta.id}
+                type="button"
+                className={`map-stats-filter-pill ${listFilter === meta.id ? 'active' : ''}`}
+                onClick={() => {
+                  setListFilter(meta.id);
+                  setVisibleLimit(PAGE_SIZE);
+                }}
+              >
+                {meta.shortName} ({listCounts[meta.id]})
+              </button>
+            ))}
+          </div>
+
+          {/* Search + Checked status toggle */}
+          <div className="map-heritage-search-row">
+            <div className="map-search-input-wrap" style={{ height: 34 }}>
+              <Search size={14} className="map-search-icon" />
+              <input
+                id="map-region-heritage-search"
+                type="search"
+                className="map-search-input"
+                style={{ fontSize: 13 }}
+                placeholder="筛选本区文物、博物馆或遗产名…"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setVisibleLimit(PAGE_SIZE);
+                }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="map-search-clear"
+                  aria-label="清空筛选"
+                  onClick={() => setQuery('')}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+
+            <div className="map-heritage-status-seg">
+              {(
+                [
+                  ['all', '全部'],
+                  ['unchecked', '未打'],
+                  ['checked', '已打'],
+                ] as const
+              ).map(([st, label]) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={statusFilter === st ? 'active' : ''}
+                  onClick={() => {
+                    setStatusFilter(st);
+                    setVisibleLimit(PAGE_SIZE);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="sheet-body" style={{ paddingTop: 10 }}>
+          {filteredItems.length === 0 ? (
+            <div className="empty-state" style={{ padding: '32px 16px' }}>
+              <BookMarked size={28} style={{ opacity: 0.35, marginBottom: 8 }} />
+              <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
+                没有符合当前筛选条件的名录条目
+              </div>
+            </div>
+          ) : (
+            <div className="heritage-list-stack">
+              {visibleSlice.map((item) => {
+                const isChecked = Boolean(checkins[item.id]);
+                const listMeta = LIST_META_MAP[item.listId];
+                const refCount = postsByItemId[item.id]?.length || 0;
+                return (
+                  <div
+                    key={item.id}
+                    className={`heritage-row ${isChecked ? 'checked' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className={`checkin-stamp-btn ${isChecked ? 'checked' : ''}`}
+                      aria-label={isChecked ? `取消打卡 ${item.name}` : `打卡 ${item.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleCheckin(item.id);
+                      }}
+                    >
+                      {isChecked ? <Check size={16} strokeWidth={2.8} /> : <span className="stamp-char">寻</span>}
+                    </button>
+
+                    <button
+                      type="button"
+                      className="heritage-row-body"
+                      onClick={() => onOpenItemDetail(item.id)}
+                    >
+                      <div className="heritage-row-title-line">
+                        <span className="heritage-row-name">{item.name}</span>
+                        {refCount > 0 && (
+                          <span className="post-ref-badge">
+                            <ImageIcon size={11} />
+                            {refCount}
+                          </span>
+                        )}
+                      </div>
+                      <div className="heritage-row-meta">
+                        {listMeta && (
+                          <span className={`map-heritage-mini-chip theme-${listMeta.theme}`}>
+                            {listMeta.shortName}
+                          </span>
+                        )}
+                        {item.location && <span className="meta-tag">{item.location}</span>}
+                        {item.group2 && <span className="meta-tag">{item.group2}</span>}
+                        {item.eraOrYear && <span>{item.eraOrYear}</span>}
+                      </div>
+                    </button>
+                  </div>
+                );
+              })}
+
+              {visibleLimit < filteredItems.length && (
+                <button
+                  type="button"
+                  className="load-more-btn"
+                  onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
+                >
+                  展开更多（还剩 {filteredItems.length - visibleLimit} 项）
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+

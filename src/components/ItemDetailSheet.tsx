@@ -47,6 +47,7 @@ export const ItemDetailSheet: React.FC = () => {
   return (
     <div
       className="sheet-backdrop"
+      style={{ zIndex: 70 }}
       role="dialog"
       aria-modal="true"
       aria-label={item.name}

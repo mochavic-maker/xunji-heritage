@@ -27,6 +27,8 @@ export interface RawHeritageItem {
   desc?: string;
   tags?: string[];
   searchText?: string;
+  /** Pre-computed leaf administrative region IDs matching the vector map (e.g. "cn:110101", "adm1:JP-29", "world:250") */
+  regionIds?: string[];
 }
 
 export interface HeritageItem extends RawHeritageItem {

@@ -20,12 +20,13 @@ import {
   type MapRegionFeature,
   type WorldAdmin1Store,
 } from '../data/mapLoader';
-import type { MapMarkStatus } from '../types/heritage';
+import type { HeritageItem, MapMarkStatus } from '../types/heritage';
 import {
   getEffectiveStatus,
   MapSearchModal,
   MapStatsModal,
   RegionBottomSheet,
+  RegionHeritageModal,
   STATUS_CONFIG,
 } from './MapModals';
 
@@ -58,7 +59,17 @@ function getSoftParentTint(status?: MapMarkStatus): string {
 }
 
 export const MapTab: React.FC = () => {
-  const { mapMarks, setMapMark, setSettingsOpen, showToast } = useApp();
+  const {
+    allItems,
+    checkins,
+    postsByItemId,
+    toggleCheckin,
+    openItemDetail,
+    mapMarks,
+    setMapMark,
+    setSettingsOpen,
+    showToast,
+  } = useApp();
 
   const [bundle, setBundle] = useState<MapBundle | null>(null);
   const [admin1Store, setAdmin1Store] = useState<WorldAdmin1Store | null>(null);
@@ -74,6 +85,7 @@ export const MapTab: React.FC = () => {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
+  const [heritageModalOpen, setHeritageModalOpen] = useState(false);
 
   // Viewport measurement & camera transform
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -586,6 +598,60 @@ export const MapTab: React.FC = () => {
     return { countries, provinces, cities };
   }, [bundle, admin1Store, mapMarks]);
 
+  // Pre-index all 8,093 heritage checklist items by their exact leaf region IDs (< 3ms once)
+  const itemsByLeafRegionId = useMemo(() => {
+    const idx = new Map<string, HeritageItem[]>();
+    for (const item of allItems) {
+      const rids = item.regionIds;
+      if (!rids || rids.length === 0) continue;
+      for (const rid of rids) {
+        let arr = idx.get(rid);
+        if (!arr) {
+          arr = [];
+          idx.set(rid, arr);
+        }
+        arr.push(item);
+      }
+    }
+    return idx;
+  }, [allItems]);
+
+  // Collect & deduplicate all heritage checklist items inside the currently selected region (including descendants!)
+  const selectedRegionHeritageItems = useMemo((): HeritageItem[] => {
+    if (!selectedRegion || !bundle) return [];
+    const targetIds: string[] = [selectedRegion.id];
+
+    if (selectedRegion.id === 'world:156') {
+      for (const p of bundle.provinces) targetIds.push(p.id);
+      for (const c of bundle.cities) targetIds.push(c.id);
+    } else if (selectedRegion.props.level === 'province') {
+      for (const c of bundle.citiesByProvinceId[selectedRegion.id] || []) {
+        targetIds.push(c.id);
+      }
+    } else if (
+      selectedRegion.props.level === 'country' &&
+      selectedRegion.props.code &&
+      admin1Store
+    ) {
+      for (const entry of admin1Store.entriesByCountryCode[selectedRegion.props.code] || []) {
+        targetIds.push(entry.id);
+      }
+    }
+
+    const seen = new Set<string>();
+    const result: HeritageItem[] = [];
+    for (const rid of targetIds) {
+      const bucket = itemsByLeafRegionId.get(rid);
+      if (!bucket) continue;
+      for (const item of bucket) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        result.push(item);
+      }
+    }
+    return result;
+  }, [selectedRegion, bundle, admin1Store, itemsByLeafRegionId]);
+
   // Smart, viewport-culled, collision-free small text labels directly on the map
   const visibleLabels = useMemo((): PlacedLabel[] => {
     if (!showLabels || !bundle) return [];
@@ -1083,6 +1149,9 @@ export const MapTab: React.FC = () => {
           admin1Store={admin1Store}
           region={selectedRegion}
           mapMarks={mapMarks}
+          heritageItems={selectedRegionHeritageItems}
+          checkins={checkins}
+          onOpenHeritageList={() => setHeritageModalOpen(true)}
           showChinaProvinces={showChinaProvinces}
           onToggleChinaProvinces={() => {
             setShowChinaProvinces((prev) => {
@@ -1104,6 +1173,22 @@ export const MapTab: React.FC = () => {
           onClose={() => setSelectedRegionId(null)}
         />
       )}
+
+      {/* Region Heritage Checklist Drawer */}
+      <RegionHeritageModal
+        open={heritageModalOpen}
+        region={selectedRegion}
+        items={selectedRegionHeritageItems}
+        checkins={checkins}
+        postsByItemId={postsByItemId}
+        onToggleCheckin={async (itemId) => {
+          const wasChecked = Boolean(checkins[itemId]);
+          await toggleCheckin(itemId);
+          showToast(wasChecked ? '已取消该项打卡' : '已点亮打卡印记');
+        }}
+        onOpenItemDetail={openItemDetail}
+        onClose={() => setHeritageModalOpen(false)}
+      />
 
       {/* Search Modal */}
       <MapSearchModal
