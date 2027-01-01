@@ -8,9 +8,18 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Tag,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { loadMapBundle, MAP_H, MAP_W, type MapBundle, type MapRegionFeature } from '../data/mapLoader';
+import {
+  loadMapBundle,
+  loadWorldAdmin1,
+  MAP_H,
+  MAP_W,
+  type MapBundle,
+  type MapRegionFeature,
+  type WorldAdmin1Store,
+} from '../data/mapLoader';
 import type { MapMarkStatus } from '../types/heritage';
 import {
   getEffectiveStatus,
@@ -26,23 +35,42 @@ interface CameraState {
   k: number;
 }
 
+interface PlacedLabel {
+  id: string;
+  text: string;
+  x: number;
+  y: number;
+  isSelected: boolean;
+  level: string;
+}
+
 const UNVISITED_FILL = '#F8FAFC';
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
+function getSoftParentTint(status?: MapMarkStatus): string {
+  if (status === 'been') return '#CFE8BE';
+  if (status === 'lived') return '#FADAB8';
+  if (status === 'want') return '#E3CEEE';
+  return '#FFFFFF';
+}
+
 export const MapTab: React.FC = () => {
   const { mapMarks, setMapMark, setSettingsOpen, showToast } = useApp();
 
   const [bundle, setBundle] = useState<MapBundle | null>(null);
+  const [admin1Store, setAdmin1Store] = useState<WorldAdmin1Store | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
   const [showChinaProvinces, setShowChinaProvinces] = useState(true);
   const [expandedProvinceId, setExpandedProvinceId] = useState<string | null>(null);
+  const [expandedCountryCode, setExpandedCountryCode] = useState<string | null>(null);
   const [showAllChinaCities, setShowAllChinaCities] = useState(false);
+  const [showLabels, setShowLabels] = useState(true);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
@@ -53,7 +81,7 @@ export const MapTab: React.FC = () => {
   const [camera, setCamera] = useState<CameraState>({ x: 0, y: 0, k: 0.45 });
   const cameraRef = useRef<CameraState>(camera);
   cameraRef.current = camera;
-  const [isAnimating, setIsAnimating] = useState(false);
+  const rafAnimRef = useRef<number | null>(null);
   const hasInitializedCamera = useRef(false);
 
   // Multi-touch / pointer gesture tracking
@@ -66,7 +94,45 @@ export const MapTab: React.FC = () => {
     wasPinch: boolean;
   } | null>(null);
 
-  // Load TopoJSON map bundle once
+  const cancelCameraAnimation = useCallback(() => {
+    if (rafAnimRef.current !== null) {
+      cancelAnimationFrame(rafAnimRef.current);
+      rafAnimRef.current = null;
+    }
+  }, []);
+
+  // Smooth rAF camera tween so vector SVG and crisp HTML text labels animate in 100% lockstep
+  const animateCameraTo = useCallback(
+    (target: CameraState, durationMs = 280) => {
+      cancelCameraAnimation();
+      const start = { ...cameraRef.current };
+      const t0 = performance.now();
+
+      const step = (now: number) => {
+        const p = Math.min(1, (now - t0) / durationMs);
+        // Ease-out cubic
+        const e = 1 - Math.pow(1 - p, 3);
+        const next: CameraState = {
+          x: start.x + (target.x - start.x) * e,
+          y: start.y + (target.y - start.y) * e,
+          k: start.k + (target.k - start.k) * e,
+        };
+        setCamera(next);
+        if (p < 1) {
+          rafAnimRef.current = requestAnimationFrame(step);
+        } else {
+          rafAnimRef.current = null;
+        }
+      };
+
+      rafAnimRef.current = requestAnimationFrame(step);
+    },
+    [cancelCameraAnimation]
+  );
+
+  useEffect(() => () => cancelCameraAnimation(), [cancelCameraAnimation]);
+
+  // Load core map bundle immediately, then lazily load global foreign Admin-1 divisions in background
   useEffect(() => {
     let cancelled = false;
     loadMapBundle()
@@ -74,6 +140,14 @@ export const MapTab: React.FC = () => {
         if (cancelled) return;
         setBundle(loaded);
         setLoading(false);
+        // Background-load worldwide foreign provinces/states/prefectures
+        loadWorldAdmin1()
+          .then((store) => {
+            if (!cancelled) setAdmin1Store(store);
+          })
+          .catch(() => {
+            // Non-fatal; core world + China map still works
+          });
       })
       .catch((err) => {
         if (cancelled) return;
@@ -105,22 +179,18 @@ export const MapTab: React.FC = () => {
     () => Math.max(0.24, Math.min(vpSize.width / MAP_W, vpSize.height / MAP_H) * 0.85),
     [vpSize]
   );
-  const maxScale = useMemo(() => Math.max(26, (vpSize.width / MAP_W) * 58), [vpSize]);
+  // Support ultra-deep zoom (up to 600x) so Hong Kong 18 districts, Macau 8 parishes, Beijing Dongcheng/Xicheng are huge & crisp!
+  const maxScale = useMemo(() => Math.max(520, (vpSize.width / MAP_W) * 760), [vpSize]);
 
-  const computeWorldCamera = useCallback(
-    (vw: number, vh: number): CameraState => {
-      // Fit the entire world horizontally so user sees the full world map immediately
-      const fitW = (vw * 0.98) / MAP_W;
-      const fitH = ((vh - 110) * 0.94) / 560;
-      const k = Math.max(fitW, Math.min(fitH, fitW * 1.15));
-      const x = (vw - MAP_W * k) / 2;
-      const y = (vh - MAP_H * k) / 2 + 10;
-      return { x, y, k };
-    },
-    []
-  );
+  const computeWorldCamera = useCallback((vw: number, vh: number): CameraState => {
+    const fitW = (vw * 0.98) / MAP_W;
+    const fitH = ((vh - 110) * 0.94) / 560;
+    const k = Math.max(fitW, Math.min(fitH, fitW * 1.15));
+    const x = (vw - MAP_W * k) / 2;
+    const y = (vh - MAP_H * k) / 2 + 10;
+    return { x, y, k };
+  }, []);
 
-  // Set initial world view once viewport is measured
   useEffect(() => {
     if (hasInitializedCamera.current || vpSize.width <= 0) return;
     hasInitializedCamera.current = true;
@@ -131,37 +201,49 @@ export const MapTab: React.FC = () => {
     (bounds: [[number, number], [number, number]], hasBottomSheet = true) => {
       const vw = vpSize.width;
       const vh = vpSize.height;
-      const topInset = 64;
-      const bottomInset = hasBottomSheet ? 225 : 24;
+      const topInset = 88;
+      const bottomInset = hasBottomSheet ? 228 : 24;
       const padX = 28;
       const padY = 24;
       const availW = Math.max(120, vw - padX * 2);
       const availH = Math.max(140, vh - topInset - bottomInset - padY * 2);
 
-      const bw = Math.max(bounds[1][0] - bounds[0][0], 5);
-      const bh = Math.max(bounds[1][1] - bounds[0][1], 5);
-      const targetK = clamp(Math.min(availW / bw, availH / bh), minScale, maxScale);
+      // Tiny floor (0.12) lets small territories like Hong Kong (bw ~1.6) or Macau (bw ~0.35) zoom cleanly to fill the viewport
+      const bw = Math.max(bounds[1][0] - bounds[0][0], 0.12);
+      const bh = Math.max(bounds[1][1] - bounds[0][1], 0.12);
+      const targetK = clamp(Math.min(availW / bw, availH / bh) * 0.88, minScale, maxScale);
       const cx = (bounds[0][0] + bounds[1][0]) / 2;
       const cy = (bounds[0][1] + bounds[1][1]) / 2;
       const targetX = vw / 2 - cx * targetK;
       const targetY = topInset + (vh - topInset - bottomInset) / 2 - cy * targetK;
 
-      setIsAnimating(true);
-      setCamera({ x: targetX, y: targetY, k: targetK });
+      animateCameraTo({ x: targetX, y: targetY, k: targetK });
     },
-    [vpSize, minScale, maxScale]
+    [vpSize, minScale, maxScale, animateCameraTo]
+  );
+
+  const resolveRegionById = useCallback(
+    (regionId: string): MapRegionFeature | null => {
+      if (bundle?.regionsById[regionId]) return bundle.regionsById[regionId];
+      if (regionId.startsWith('adm1:') && admin1Store) {
+        return admin1Store.getFeatureById(regionId);
+      }
+      return null;
+    },
+    [bundle, admin1Store]
   );
 
   const handleResetWorld = useCallback(() => {
-    setIsAnimating(true);
     setSelectedRegionId(null);
     setExpandedProvinceId(null);
-    setCamera(computeWorldCamera(vpSize.width, vpSize.height));
-  }, [vpSize, computeWorldCamera]);
+    setExpandedCountryCode(null);
+    animateCameraTo(computeWorldCamera(vpSize.width, vpSize.height));
+  }, [vpSize, computeWorldCamera, animateCameraTo]);
 
   const handleFocusChina = useCallback(() => {
     if (!bundle) return;
     setShowChinaProvinces(true);
+    setExpandedCountryCode(null);
     const china = bundle.regionsById['world:156'];
     if (china) {
       setSelectedRegionId(china.id);
@@ -175,7 +257,7 @@ export const MapTab: React.FC = () => {
 
       if (region.props.level === 'province') {
         setShowChinaProvinces(true);
-        // Automatically expand this province's cities/districts when selected so user can immediately tap cities/districts
+        setExpandedCountryCode(null);
         if ((region.props.childCount || 0) > 0) {
           setExpandedProvinceId(region.id);
         } else {
@@ -183,18 +265,46 @@ export const MapTab: React.FC = () => {
         }
       } else if (region.props.level === 'city' || region.props.level === 'district') {
         setShowChinaProvinces(true);
+        setExpandedCountryCode(null);
         if (region.props.parentId) {
           setExpandedProvinceId(region.props.parentId);
         }
-      } else if (region.id !== 'world:156') {
+      } else if (region.props.level === 'admin1') {
         setExpandedProvinceId(null);
+        if (region.props.countryCode) {
+          setExpandedCountryCode(region.props.countryCode);
+        }
+      } else if (region.props.level === 'country') {
+        setExpandedProvinceId(null);
+        if (region.id === 'world:156') {
+          setExpandedCountryCode(null);
+        } else if (
+          region.props.code &&
+          admin1Store &&
+          (admin1Store.entriesByCountryCode[region.props.code]?.length || 0) > 0
+        ) {
+          // Auto-expand foreign country's provinces/states/prefectures just like Countries Been!
+          setExpandedCountryCode(region.props.code);
+        } else {
+          setExpandedCountryCode(null);
+        }
       }
 
       if (shouldFly) {
         flyToBounds(region.bounds, true);
       }
     },
-    [flyToBounds]
+    [admin1Store, flyToBounds]
+  );
+
+  const handleSelectRegionById = useCallback(
+    (regionId: string, shouldFly = true) => {
+      const region = resolveRegionById(regionId);
+      if (region) {
+        handleSelectRegion(region, shouldFly);
+      }
+    },
+    [resolveRegionById, handleSelectRegion]
   );
 
   const handleToggleExpandProvince = useCallback(
@@ -211,32 +321,52 @@ export const MapTab: React.FC = () => {
     [bundle, expandedProvinceId, flyToBounds]
   );
 
+  const handleToggleExpandCountry = useCallback(
+    (countryCode: string) => {
+      if (!bundle) return;
+      if (expandedCountryCode === countryCode) {
+        setExpandedCountryCode(null);
+        // Step selection back up to the country if currently on one of its admin-1 children
+        if (selectedRegionId?.startsWith('adm1:')) {
+          setSelectedRegionId(`world:${countryCode}`);
+        }
+      } else {
+        setExpandedCountryCode(countryCode);
+        const country = bundle.regionsById[`world:${countryCode}`];
+        if (country) flyToBounds(country.bounds, true);
+      }
+    },
+    [bundle, expandedCountryCode, selectedRegionId, flyToBounds]
+  );
+
   const handleSetMark = useCallback(
     async (regionId: string, status: MapMarkStatus | null) => {
       await setMapMark(regionId, status);
-      const name = bundle?.regionsById[regionId]?.props.name || '';
+      const name =
+        bundle?.regionsById[regionId]?.props.name ||
+        admin1Store?.entriesById[regionId]?.props.name ||
+        '';
       if (status) {
         showToast(`${name} · 已标记为「${STATUS_CONFIG[status].label}」`);
       } else {
         showToast(`${name} · 已取消标记`);
       }
     },
-    [bundle, setMapMark, showToast]
+    [bundle, admin1Store, setMapMark, showToast]
   );
 
-  // Zoom button helper (zoom around screen center)
+  // Zoom button helper (zoom around visible map center)
   const handleZoomStep = useCallback(
     (factor: number) => {
       const cur = cameraRef.current;
       const sx = vpSize.width / 2;
-      const sy = (vpSize.height - (selectedRegionId ? 180 : 0)) / 2;
+      const sy = (vpSize.height - (selectedRegionId ? 190 : 0)) / 2;
       const nextK = clamp(cur.k * factor, minScale, maxScale);
       const nextX = sx - ((sx - cur.x) / cur.k) * nextK;
       const nextY = sy - ((sy - cur.y) / cur.k) * nextK;
-      setIsAnimating(true);
-      setCamera({ x: nextX, y: nextY, k: nextK });
+      animateCameraTo({ x: nextX, y: nextY, k: nextK }, 200);
     },
-    [vpSize, selectedRegionId, minScale, maxScale]
+    [vpSize, selectedRegionId, minScale, maxScale, animateCameraTo]
   );
 
   // Pointer & pinch-zoom handlers
@@ -245,7 +375,7 @@ export const MapTab: React.FC = () => {
     const rect = viewportRef.current?.getBoundingClientRect();
     if (!rect) return;
 
-    setIsAnimating(false);
+    cancelCameraAnimation();
     const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     pointersRef.current.set(e.pointerId, pt);
 
@@ -300,7 +430,6 @@ export const MapTab: React.FC = () => {
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const scaleFactor = dist / g.startDist;
       const nextK = clamp(g.startCam.k * scaleFactor, minScale, maxScale);
-      // Anchor zoom to the midpoint between the two fingers
       const mapX = (g.startCenter.x - g.startCam.x) / g.startCam.k;
       const mapY = (g.startCenter.y - g.startCam.y) / g.startCam.k;
       const nextX = cx - mapX * nextK;
@@ -313,7 +442,6 @@ export const MapTab: React.FC = () => {
     pointersRef.current.delete(e.pointerId);
     const pts = Array.from(pointersRef.current.values());
     if (pts.length === 1) {
-      // Transition cleanly from 2-finger pinch back to 1-finger pan
       gestureRef.current = {
         startCam: cameraRef.current,
         startCenter: pts[0],
@@ -322,7 +450,6 @@ export const MapTab: React.FC = () => {
         wasPinch: false,
       };
     } else if (pts.length === 0) {
-      // Reset after click event has a chance to inspect moved distance
       setTimeout(() => {
         if (pointersRef.current.size === 0) {
           gestureRef.current = null;
@@ -331,56 +458,70 @@ export const MapTab: React.FC = () => {
     }
   };
 
-  // Mouse wheel zoom (non-passive listener so we can preventDefault)
+  // Mouse wheel zoom
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      cancelCameraAnimation();
       const rect = el.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const cur = cameraRef.current;
-      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      const factor = e.deltaY < 0 ? 1.22 : 1 / 1.22;
       const nextK = clamp(cur.k * factor, minScale, maxScale);
       const nextX = sx - ((sx - cur.x) / cur.k) * nextK;
       const nextY = sy - ((sy - cur.y) / cur.k) * nextK;
-      setIsAnimating(false);
       setCamera({ x: nextX, y: nextY, k: nextK });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [minScale, maxScale]);
+  }, [minScale, maxScale, cancelCameraAnimation]);
 
   const handleRegionTap = useCallback(
     (region: MapRegionFeature, e: React.MouseEvent) => {
       e.stopPropagation();
-      // Ignore tap if user was panning or pinching
       if (gestureRef.current && gestureRef.current.moved > 7) return;
 
-      // Smart zoom-in when tapping a Chinese province from zoomed-out world view
+      // Smart auto-zoom when tapping a province or foreign country whose screen size is currently small
+      const curK = cameraRef.current.k;
+      const screenW = (region.bounds[1][0] - region.bounds[0][0]) * curK;
+      const screenH = (region.bounds[1][1] - region.bounds[0][1]) * curK;
+      const isTinyOnScreen = Math.max(screenW, screenH) < 120;
+
       const shouldZoomIn =
-        region.props.level === 'province' && cameraRef.current.k < 2.2;
+        (region.props.level === 'province' && isTinyOnScreen) ||
+        (region.props.level === 'country' &&
+          region.id !== 'world:156' &&
+          (region.props.childCount || 0) > 0 &&
+          isTinyOnScreen);
+
       handleSelectRegion(region, shouldZoomIn);
     },
     [handleSelectRegion]
   );
 
-  // Compute fill colors once per mapMarks change
+  // Compute fill colors for core regions + all marked foreign admin-1 regions
   const fillById = useMemo(() => {
     const map: Record<string, string> = {};
     if (!bundle) return map;
 
     for (const r of bundle.allRegions) {
-      const eff = getEffectiveStatus(r.id, bundle, mapMarks);
+      const eff = getEffectiveStatus(r.id, bundle, admin1Store, mapMarks);
       if (eff.status) {
         map[r.id] = STATUS_CONFIG[eff.status].color;
       }
     }
+    for (const [id, rec] of Object.entries(mapMarks)) {
+      if (id.startsWith('adm1:')) {
+        map[id] = STATUS_CONFIG[rec.status].color;
+      }
+    }
     return map;
-  }, [bundle, mapMarks]);
+  }, [bundle, admin1Store, mapMarks]);
 
-  // Visible China cities/districts: either ALL 475 (when 地市视图 is toggled) or the expanded province's children
+  // Visible China cities/districts
   const visibleCities = useMemo(() => {
     if (!bundle) return [];
     if (showAllChinaCities) return bundle.cities;
@@ -388,9 +529,40 @@ export const MapTab: React.FC = () => {
     return [];
   }, [bundle, showAllChinaCities, expandedProvinceId]);
 
+  // Visible Foreign Admin-1 provinces/states/prefectures:
+  // 1) All sub-divisions of the currently expanded foreign country (e.g. Japan's 47 prefectures)
+  // 2) Plus any ALREADY-MARKED foreign sub-divisions in other countries so your footprint stays visible on the map!
+  const { expandedForeignFeatures, passiveMarkedForeignFeatures } = useMemo(() => {
+    if (!admin1Store) {
+      return {
+        expandedForeignFeatures: [] as MapRegionFeature[],
+        passiveMarkedForeignFeatures: [] as MapRegionFeature[],
+      };
+    }
+
+    const expanded = expandedCountryCode
+      ? admin1Store.getCountryFeatures(expandedCountryCode)
+      : [];
+
+    const passive: MapRegionFeature[] = [];
+    for (const id of Object.keys(mapMarks)) {
+      if (!id.startsWith('adm1:')) continue;
+      const entry = admin1Store.entriesById[id];
+      if (!entry?.props.countryCode) continue;
+      if (entry.props.countryCode === expandedCountryCode) continue;
+      const feat = admin1Store.getFeatureById(id);
+      if (feat) passive.push(feat);
+    }
+
+    return {
+      expandedForeignFeatures: expanded,
+      passiveMarkedForeignFeatures: passive,
+    };
+  }, [admin1Store, expandedCountryCode, mapMarks]);
+
   const selectedRegion = useMemo(
-    () => (bundle && selectedRegionId ? bundle.regionsById[selectedRegionId] || null : null),
-    [bundle, selectedRegionId]
+    () => (selectedRegionId ? resolveRegionById(selectedRegionId) : null),
+    [selectedRegionId, resolveRegionById]
   );
 
   // Quick badge counter for top bar
@@ -400,11 +572,11 @@ export const MapTab: React.FC = () => {
     let provinces = 0;
     let cities = 0;
     for (const c of bundle.countries) {
-      const s = getEffectiveStatus(c.id, bundle, mapMarks).status;
+      const s = getEffectiveStatus(c.id, bundle, admin1Store, mapMarks).status;
       if (s === 'been' || s === 'lived') countries++;
     }
     for (const p of bundle.provinces) {
-      const s = getEffectiveStatus(p.id, bundle, mapMarks).status;
+      const s = getEffectiveStatus(p.id, bundle, admin1Store, mapMarks).status;
       if (s === 'been' || s === 'lived') provinces++;
     }
     for (const ct of bundle.cities) {
@@ -412,11 +584,122 @@ export const MapTab: React.FC = () => {
       if (s === 'been' || s === 'lived') cities++;
     }
     return { countries, provinces, cities };
-  }, [bundle, mapMarks]);
+  }, [bundle, admin1Store, mapMarks]);
+
+  // Smart, viewport-culled, collision-free small text labels directly on the map
+  const visibleLabels = useMemo((): PlacedLabel[] => {
+    if (!showLabels || !bundle) return [];
+
+    const { x: tx, y: ty, k } = camera;
+    const vw = vpSize.width;
+    const vh = vpSize.height;
+    const topClip = 58;
+    const bottomClip = selectedRegion ? vh - 205 : vh - 24;
+
+    const placed: PlacedLabel[] = [];
+    const boxes: Array<[number, number, number, number]> = [];
+
+    const tryPlace = (feat: MapRegionFeature, minScreenW: number, force = false) => {
+      const sx = feat.xy[0] * k + tx;
+      const sy = feat.xy[1] * k + ty;
+      if (sx < -20 || sx > vw + 20 || sy < topClip || sy > bottomClip) return;
+
+      const sw = (feat.bounds[1][0] - feat.bounds[0][0]) * k;
+      const sh = (feat.bounds[1][1] - feat.bounds[0][1]) * k;
+      if (!force && Math.max(sw, sh) < minScreenW) return;
+
+      const text = feat.shortLabel;
+      const estW = Math.max(22, text.length * 10 + 6);
+      const estH = 14;
+      const x0 = sx - estW / 2;
+      const y0 = sy - estH / 2;
+      const x1 = sx + estW / 2;
+      const y1 = sy + estH / 2;
+
+      if (!force) {
+        for (const [bx0, by0, bx1, by1] of boxes) {
+          if (x0 < bx1 + 2 && x1 > bx0 - 2 && y0 < by1 + 1 && y1 > by0 - 1) {
+            return;
+          }
+        }
+      }
+
+      boxes.push([x0, y0, x1, y1]);
+      placed.push({
+        id: feat.id,
+        text,
+        x: sx,
+        y: sy,
+        isSelected: feat.id === selectedRegionId,
+        level: feat.props.level,
+      });
+    };
+
+    // Priority 0: Currently selected region ALWAYS shows its label unless it is an expanded parent showing child labels
+    const isExpandedParent = Boolean(
+      selectedRegion &&
+        ((selectedRegion.id === 'world:156' && showChinaProvinces) ||
+          selectedRegion.id === expandedProvinceId ||
+          (selectedRegion.props.level === 'country' &&
+            selectedRegion.props.code &&
+            selectedRegion.props.code === expandedCountryCode &&
+            expandedForeignFeatures.length > 0))
+    );
+    if (selectedRegion && !isExpandedParent) {
+      tryPlace(selectedRegion, 0, true);
+    }
+
+    // Priority 1: Expanded China cities / districts
+    if (visibleCities.length > 0) {
+      for (const city of visibleCities) {
+        if (city.id === selectedRegionId) continue;
+        tryPlace(city, showAllChinaCities ? 28 : 18, false);
+      }
+    }
+
+    // Priority 2: Expanded foreign country's provinces / states / prefectures
+    if (expandedForeignFeatures.length > 0) {
+      for (const f of expandedForeignFeatures) {
+        if (f.id === selectedRegionId) continue;
+        tryPlace(f, 18, false);
+      }
+    }
+
+    // Priority 3: China provinces (skip expanded province & skip when all-cities zoomed in deeply)
+    if (showChinaProvinces && !(showAllChinaCities && k > 3.5)) {
+      for (const p of bundle.provinces) {
+        if (p.id === selectedRegionId || p.id === expandedProvinceId) continue;
+        tryPlace(p, 18, false);
+      }
+    }
+
+    // Priority 4: World countries (skip China when provinces shown & skip expanded foreign country)
+    for (const c of bundle.countries) {
+      if (c.id === selectedRegionId) continue;
+      if (c.id === 'world:156' && showChinaProvinces && k > 1.1) continue;
+      if (c.props.code && c.props.code === expandedCountryCode) continue;
+      tryPlace(c, 26, false);
+    }
+
+    return placed;
+  }, [
+    showLabels,
+    bundle,
+    camera,
+    vpSize,
+    selectedRegion,
+    selectedRegionId,
+    visibleCities,
+    showAllChinaCities,
+    expandedForeignFeatures,
+    showChinaProvinces,
+    expandedProvinceId,
+    expandedCountryCode,
+  ]);
 
   return (
     <div className="map-tab-root">
-      {/* Floating dark translucent top toolbar (Countries Been inspired) */}
+      {/* Floating dark translucent top toolbar */}
       <header className="map-topbar">
         <div className="map-topbar-left">
           <button
@@ -444,7 +727,7 @@ export const MapTab: React.FC = () => {
             type="button"
             className="map-tool-btn"
             aria-label="搜索行政区"
-            title="搜索国家/省市/区县"
+            title="搜索国家/省市/区县/海外州县"
             onClick={() => setSearchOpen(true)}
           >
             <Search size={18} />
@@ -493,6 +776,7 @@ export const MapTab: React.FC = () => {
             setShowAllChinaCities(next);
             if (next && bundle) {
               setShowChinaProvinces(true);
+              setExpandedCountryCode(null);
               if (cameraRef.current.k < 1.8) {
                 flyToBounds(bundle.chinaBounds, Boolean(selectedRegionId));
               }
@@ -500,7 +784,18 @@ export const MapTab: React.FC = () => {
           }}
         >
           <Layers size={13} />
-          <span>{showAllChinaCities ? '地市层:开' : '全国地市'}</span>
+          <span>{showAllChinaCities ? '地市:开' : '全国地市'}</span>
+        </button>
+
+        <button
+          id="map-toggle-labels-btn"
+          type="button"
+          className={`map-quick-pill ${showLabels ? 'active' : ''}`}
+          onClick={() => setShowLabels((prev) => !prev)}
+          title="显示或隐藏地图小字地名"
+        >
+          <Tag size={12} />
+          <span>地名</span>
         </button>
       </div>
 
@@ -511,7 +806,7 @@ export const MapTab: React.FC = () => {
           type="button"
           className="map-zoom-btn"
           aria-label="放大地图"
-          onClick={() => handleZoomStep(1.65)}
+          onClick={() => handleZoomStep(1.85)}
         >
           <Plus size={17} />
         </button>
@@ -520,7 +815,7 @@ export const MapTab: React.FC = () => {
           type="button"
           className="map-zoom-btn"
           aria-label="缩小地图"
-          onClick={() => handleZoomStep(1 / 1.65)}
+          onClick={() => handleZoomStep(1 / 1.85)}
         >
           <Minus size={17} />
         </button>
@@ -550,7 +845,7 @@ export const MapTab: React.FC = () => {
             <i style={{ background: STATUS_CONFIG.want.color }} />
             想去
           </span>
-          <span className="map-legend-tip">点任意国家或省市打卡</span>
+          <span className="map-legend-tip">点国家/省市展开打卡</span>
         </div>
       )}
 
@@ -570,7 +865,7 @@ export const MapTab: React.FC = () => {
       >
         {loading && (
           <div className="map-loading-overlay">
-            <div className="map-loading-card">正在载入离线世界与中国省市矢量地图…</div>
+            <div className="map-loading-card">正在载入离线世界与省市矢量地图…</div>
           </div>
         )}
 
@@ -589,7 +884,7 @@ export const MapTab: React.FC = () => {
             aria-label="世界与中国省市县政治区划打卡地图"
           >
             <g
-              className={isAnimating ? 'map-camera-group animating' : 'map-camera-group'}
+              className="map-camera-group"
               style={{
                 transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.k})`,
               }}
@@ -597,8 +892,12 @@ export const MapTab: React.FC = () => {
               {/* Layer 1: World Countries */}
               <g className="map-layer-world">
                 {bundle.countries.map((c) => {
-                  // When China's 34 official provinces are shown, avoid double-border overlap from Natural Earth China
+                  // Hide Natural Earth China when official 34 Chinese provinces layer is active
                   if (c.id === 'world:156' && showChinaProvinces) return null;
+                  // Hide base country polygon when its own Admin-1 layer is expanded on top
+                  if (c.props.code && c.props.code === expandedCountryCode && expandedForeignFeatures.length > 0) {
+                    return null;
+                  }
                   const isSelected = selectedRegionId === c.id;
                   const fill = fillById[c.id] || UNVISITED_FILL;
                   return (
@@ -615,6 +914,50 @@ export const MapTab: React.FC = () => {
                   );
                 })}
               </g>
+
+              {/* Layer 1B: Passive marked foreign provinces (stay visibly colored when zoomed out) */}
+              {passiveMarkedForeignFeatures.length > 0 && (
+                <g className="map-layer-foreign-marked">
+                  {passiveMarkedForeignFeatures.map((f) => (
+                    <path
+                      key={`marked-${f.id}`}
+                      d={f.pathD}
+                      fill={fillById[f.id] || UNVISITED_FILL}
+                      stroke="rgba(15, 23, 42, 0.35)"
+                      strokeWidth={0.55}
+                      vectorEffect="non-scaling-stroke"
+                      className="map-region-path"
+                      onClick={(e) => handleRegionTap(f, e)}
+                    />
+                  ))}
+                </g>
+              )}
+
+              {/* Layer 1C: Expanded Foreign Country's Provinces / States / Prefectures */}
+              {expandedForeignFeatures.length > 0 && (
+                <g className="map-layer-foreign-admin1">
+                  {expandedForeignFeatures.map((f) => {
+                    const isSelected = selectedRegionId === f.id;
+                    const ownFill = fillById[f.id];
+                    const parentExplicit = f.props.parentId
+                      ? mapMarks[f.props.parentId]?.status
+                      : undefined;
+                    const fill = ownFill || getSoftParentTint(parentExplicit);
+                    return (
+                      <path
+                        key={f.id}
+                        d={f.pathD}
+                        fill={fill}
+                        stroke={isSelected ? '#0F172A' : '#64748B'}
+                        strokeWidth={isSelected ? 2 : 0.65}
+                        vectorEffect="non-scaling-stroke"
+                        className="map-region-path"
+                        onClick={(e) => handleRegionTap(f, e)}
+                      />
+                    );
+                  })}
+                </g>
+              )}
 
               {/* Layer 2: China 34 Provinces (overlaid directly on World Map) */}
               {showChinaProvinces && (
@@ -638,7 +981,7 @@ export const MapTab: React.FC = () => {
                                 ? '#334155'
                                 : '#7C93AA'
                         }
-                        strokeWidth={isSelected ? 2 : isExpanded ? 1.5 : isChinaSelected ? 0.95 : 0.7}
+                        strokeWidth={isSelected ? 2 : isExpanded ? 1.4 : isChinaSelected ? 0.95 : 0.7}
                         vectorEffect="non-scaling-stroke"
                         className="map-region-path"
                         onClick={(e) => handleRegionTap(p, e)}
@@ -648,7 +991,7 @@ export const MapTab: React.FC = () => {
                 </g>
               )}
 
-              {/* Layer 3: China Prefecture-Level Cities & Municipality Districts */}
+              {/* Layer 3: China Prefecture-Level Cities & Municipality/SAR Districts */}
               {visibleCities.length > 0 && (
                 <g className="map-layer-china-cities">
                   {visibleCities.map((city) => {
@@ -657,15 +1000,7 @@ export const MapTab: React.FC = () => {
                     const parentExplicit = city.props.parentId
                       ? mapMarks[city.props.parentId]?.status
                       : undefined;
-                    const parentSoftTint =
-                      parentExplicit === 'been'
-                        ? '#CFE8BE'
-                        : parentExplicit === 'lived'
-                          ? '#FADAB8'
-                          : parentExplicit === 'want'
-                            ? '#E3CEEE'
-                            : '#FFFFFF';
-                    const fill = ownFill || parentSoftTint;
+                    const fill = ownFill || getSoftParentTint(parentExplicit);
                     return (
                       <path
                         key={city.id}
@@ -682,7 +1017,7 @@ export const MapTab: React.FC = () => {
                 </g>
               )}
 
-              {/* Crisp Province Outline Overlay when viewing all cities so provinces remain easy to read */}
+              {/* Crisp Province Outline Overlay when viewing all China cities */}
               {showAllChinaCities && showChinaProvinces && (
                 <g className="map-layer-province-outlines" pointerEvents="none">
                   {bundle.provinces.map((p) => (
@@ -699,18 +1034,42 @@ export const MapTab: React.FC = () => {
               )}
 
               {/* Highlight ring for currently selected region rendered on top */}
-              {selectedRegion && !(selectedRegion.id === 'world:156' && showChinaProvinces) && (
-                <path
-                  d={selectedRegion.pathD}
-                  fill="none"
-                  stroke="#0F172A"
-                  strokeWidth={2.2}
-                  vectorEffect="non-scaling-stroke"
-                  pointerEvents="none"
-                />
-              )}
+              {selectedRegion &&
+                !(selectedRegion.id === 'world:156' && showChinaProvinces) &&
+                !(
+                  selectedRegion.props.level === 'country' &&
+                  selectedRegion.props.code &&
+                  selectedRegion.props.code === expandedCountryCode &&
+                  expandedForeignFeatures.length > 0
+                ) && (
+                  <path
+                    d={selectedRegion.pathD}
+                    fill="none"
+                    stroke="#0F172A"
+                    strokeWidth={2.2}
+                    vectorEffect="non-scaling-stroke"
+                    pointerEvents="none"
+                  />
+                )}
             </g>
           </svg>
+        )}
+
+        {/* Crisp native-font small text labels overlaid in exact screen coordinates */}
+        {visibleLabels.length > 0 && (
+          <div className="map-labels-layer" aria-hidden="true">
+            {visibleLabels.map((lbl) => (
+              <span
+                key={lbl.id}
+                className={`map-region-label level-${lbl.level} ${lbl.isSelected ? 'selected' : ''}`}
+                style={{
+                  transform: `translate3d(${lbl.x}px, ${lbl.y}px, 0) translate(-50%, -50%)`,
+                }}
+              >
+                {lbl.text}
+              </span>
+            ))}
+          </div>
         )}
       </div>
 
@@ -718,6 +1077,7 @@ export const MapTab: React.FC = () => {
       {bundle && selectedRegion && (
         <RegionBottomSheet
           bundle={bundle}
+          admin1Store={admin1Store}
           region={selectedRegion}
           mapMarks={mapMarks}
           showChinaProvinces={showChinaProvinces}
@@ -733,7 +1093,9 @@ export const MapTab: React.FC = () => {
           }}
           expandedProvinceId={expandedProvinceId}
           onToggleExpandProvince={handleToggleExpandProvince}
-          onSelectRegion={(r, fly) => handleSelectRegion(r, fly)}
+          expandedCountryCode={expandedCountryCode}
+          onToggleExpandCountry={handleToggleExpandCountry}
+          onSelectRegionById={handleSelectRegionById}
           onSetMark={handleSetMark}
           onResetWorld={handleResetWorld}
           onClose={() => setSelectedRegionId(null)}
@@ -744,8 +1106,9 @@ export const MapTab: React.FC = () => {
       <MapSearchModal
         open={searchOpen}
         bundle={bundle}
+        admin1Store={admin1Store}
         mapMarks={mapMarks}
-        onSelect={(region) => handleSelectRegion(region, true)}
+        onSelectById={(id) => handleSelectRegionById(id, true)}
         onClose={() => setSearchOpen(false)}
       />
 
@@ -753,8 +1116,9 @@ export const MapTab: React.FC = () => {
       <MapStatsModal
         open={statsOpen}
         bundle={bundle}
+        admin1Store={admin1Store}
         mapMarks={mapMarks}
-        onSelect={(region) => handleSelectRegion(region, true)}
+        onSelectById={(id) => handleSelectRegionById(id, true)}
         onClose={() => setStatsOpen(false)}
       />
     </div>

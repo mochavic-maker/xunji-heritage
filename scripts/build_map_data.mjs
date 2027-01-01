@@ -290,7 +290,106 @@ const EXTRA_BY_NAME = {
   'Somaliland': ['sl', '索马里兰', '非洲', '🏳️'],
 };
 
-function buildWorld() {
+const COUNTRY_CHILD_TYPE = {
+  '156': '省级行政区',
+  '392': '都道府县',
+  '410': '道/广域市',
+  '840': '州/特区',
+  '276': '联邦州',
+  '036': '州/领地',
+  '124': '省/地区',
+  '643': '联邦主体',
+  '764': '府',
+  '356': '邦/直辖区',
+  '076': '州/特区',
+  '484': '州/特区',
+  '250': '省/海外省',
+  '380': '省',
+  '724': '省/自治市',
+  '826': '郡/区',
+  '704': '省/直辖市',
+  '458': '州/直辖区',
+  '360': '省/特区',
+  '792': '省',
+  '756': '州',
+  '040': '联邦州',
+  '528': '省',
+  '056': '省/大区',
+  '620': '区/自治区',
+  '554': '大区',
+};
+
+function buildWorldAdmin1() {
+  const cleanedPath = '/tmp/map_raw/world_admin1/cleaned_admin1.json';
+  if (!fs.existsSync(cleanedPath)) {
+    throw new Error(`Missing ${cleanedPath}. Run python3 scripts/prepare_world_admin1.py first.`);
+  }
+  const raw = JSON.parse(fs.readFileSync(cleanedPath, 'utf8'));
+
+  // Group features by countryCode so TopoJSON objects are keyed by countryCode (instant lazy decode per country!)
+  const grouped = {};
+  const countsByCountry = {};
+
+  for (const f of raw.features) {
+    const p = f.properties;
+    const cc = p.countryCode;
+    const countryMeta = WORLD_META[cc];
+    const countryName = countryMeta ? countryMeta[0] : (cc === 'xk' ? '科索沃' : '');
+    const countryFlag = countryMeta ? countryMeta[2] : '🌐';
+    const continent = countryMeta ? countryMeta[1] : '其他';
+
+    const fixedFeat = {
+      type: 'Feature',
+      id: p.id,
+      properties: {
+        id: p.id,
+        code: p.code,
+        countryCode: cc,
+        parentId: `world:${cc}`,
+        parentName: countryName,
+        continent,
+        flag: countryFlag,
+        name: p.name,
+        nameEn: p.nameEn,
+        level: 'admin1',
+        center: p.center,
+      },
+      geometry: fixD3Geometry(f.geometry),
+    };
+
+    if (!grouped[cc]) {
+      grouped[cc] = { type: 'FeatureCollection', features: [] };
+    }
+    grouped[cc].features.push(fixedFeat);
+    countsByCountry[cc] = (countsByCountry[cc] || 0) + 1;
+  }
+
+  // Only keep countries that actually have >= 2 admin-1 divisions (single-unit microstates like Vatican/Monaco don't need an admin1 layer)
+  const filteredGrouped = {};
+  const finalCounts = {};
+  let totalRegions = 0;
+  for (const [cc, fc] of Object.entries(grouped)) {
+    if (fc.features.length < 2) continue;
+    filteredGrouped[cc] = fc;
+    finalCounts[cc] = fc.features.length;
+    totalRegions += fc.features.length;
+  }
+
+  const topoRaw = topology(filteredGrouped);
+  const pre = topojsonSimplify.presimplify(topoRaw);
+  // Keep 22% highest-weight vertices (~2.3MB raw / ~600KB gzipped) with crisp worldwide borders
+  const simp = topojsonSimplify.simplify(pre, topojsonSimplify.quantile(pre, 0.22));
+  const q = quantize(simp, 5e4);
+
+  const outPath = path.join(OUT_DIR, 'world-admin1.topo.json');
+  fs.writeFileSync(outPath, JSON.stringify(q));
+  console.log(
+    `world-admin1.topo.json: ${totalRegions} regions across ${Object.keys(filteredGrouped).length} countries, ${(fs.statSync(outPath).size / 1024).toFixed(1)} KB`
+  );
+  return finalCounts;
+}
+
+function buildWorld(admin1Counts) {
   const raw = JSON.parse(fs.readFileSync('node_modules/world-atlas/countries-50m.json', 'utf8'));
   const rawFc = feature(raw, raw.objects.countries);
   const filteredGeoms = [];
@@ -326,6 +425,9 @@ function buildWorld() {
         ? [Number(centroid[0].toFixed(3)), Number(centroid[1].toFixed(3))]
         : null;
 
+    const childCount = code === '156' ? 34 : admin1Counts[code] || 0;
+    const childType = childCount > 0 ? COUNTRY_CHILD_TYPE[code] || '省级区划' : undefined;
+
     filteredGeoms.push({
       ...g,
       id: `world:${code}`,
@@ -337,6 +439,8 @@ function buildWorld() {
         continent,
         flag,
         level: 'country',
+        childCount,
+        childType,
         center,
       },
     });
@@ -442,21 +546,22 @@ function buildChina() {
   // Convert China provinces to simplified quantized TopoJSON
   const provTopoRaw = topology({ provinces: { type: 'FeatureCollection', features: provFeatures } });
   const provPre = topojsonSimplify.presimplify(provTopoRaw);
-  const provSimp = topojsonSimplify.simplify(provPre, topojsonSimplify.quantile(provPre, 0.78));
-  const provQ = quantize(provSimp, 2e4);
+  const provSimp = topojsonSimplify.simplify(provPre, topojsonSimplify.quantile(provPre, 0.76));
+  const provQ = quantize(provSimp, 1e5);
   const provOut = path.join(OUT_DIR, 'china-provinces.topo.json');
   fs.writeFileSync(provOut, JSON.stringify(provQ));
   console.log(`china-provinces.topo.json: ${provFeatures.length} provinces, ${(fs.statSync(provOut).size / 1024).toFixed(1)} KB`);
 
-  // Convert China cities & municipality districts to simplified quantized TopoJSON
+  // Convert China cities & municipality/SAR districts with 1e5 precision so HK/MO/BJ districts stay razor-sharp at 200x zoom
   const cityTopoRaw = topology({ cities: { type: 'FeatureCollection', features: cityFeatures } });
   const cityPre = topojsonSimplify.presimplify(cityTopoRaw);
-  const citySimp = topojsonSimplify.simplify(cityPre, topojsonSimplify.quantile(cityPre, 0.90));
-  const cityQ = quantize(citySimp, 2e4);
+  const citySimp = topojsonSimplify.simplify(cityPre, topojsonSimplify.quantile(cityPre, 0.85));
+  const cityQ = quantize(citySimp, 1e5);
   const cityOut = path.join(OUT_DIR, 'china-cities.topo.json');
   fs.writeFileSync(cityOut, JSON.stringify(cityQ));
   console.log(`china-cities.topo.json: ${cityFeatures.length} cities/districts, ${(fs.statSync(cityOut).size / 1024).toFixed(1)} KB`);
 }
 
-buildWorld();
+const admin1Counts = buildWorldAdmin1();
+buildWorld(admin1Counts);
 buildChina();

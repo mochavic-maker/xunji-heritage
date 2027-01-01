@@ -2350,3 +2350,82 @@ img {
   gap: 6px;
 }
 
+.map-stats-cards.map-stats-cards-4 {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.map-stats-cards.map-stats-cards-4 .map-stat-tile {
+  padding: 10px 6px;
+}
+
+.map-stats-cards.map-stats-cards-4 .map-stat-tile-num {
+  font-size: 16.5px;
+}
+
+.map-stats-cards.map-stats-cards-4 .map-stat-tile-num span {
+  font-size: 10.5px;
+}
+
+.map-stats-cards.map-stats-cards-4 .map-stat-tile-label {
+  font-size: 10.5px;
+  margin: 3px 0 6px;
+}
+
+/* Crisp on-map small region text labels */
+.map-labels-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 8;
+}
+
+.map-region-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: #1E293B;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+  text-shadow:
+    0 0 3px rgba(255, 255, 255, 0.96),
+    0 0 2px rgba(255, 255, 255, 0.96),
+    1px 0 0 rgba(255, 255, 255, 0.85),
+    -1px 0 0 rgba(255, 255, 255, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.85),
+    0 -1px 0 rgba(255, 255, 255, 0.85);
+  will-change: transform;
+}
+
+.map-region-label.level-country {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #0F172A;
+}
+
+.map-region-label.level-province {
+  font-size: 10px;
+  font-weight: 600;
+  color: #1E293B;
+}
+
+.map-region-label.level-city,
+.map-region-label.level-district,
+.map-region-label.level-admin1 {
+  font-size: 9.5px;
+  font-weight: 500;
+  color: #1E293B;
+}
+
+.map-region-label.selected {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0F172A;
+  z-index: 2;
+}
+
+

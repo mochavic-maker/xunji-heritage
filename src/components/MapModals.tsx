@@ -13,7 +13,14 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { getLevelLabel, type MapBundle, type MapRegionFeature } from '../data/mapLoader';
+import {
+  getLevelLabel,
+  type Admin1IndexEntry,
+  type MapBundle,
+  type MapRegionFeature,
+  type MapRegionProps,
+  type WorldAdmin1Store,
+} from '../data/mapLoader';
 import type { MapMarkRecord, MapMarkStatus } from '../types/heritage';
 
 export const STATUS_CONFIG: Record<
@@ -53,6 +60,7 @@ const STATUS_PRIORITY: Record<MapMarkStatus, number> = {
 export function getEffectiveStatus(
   regionId: string,
   bundle: MapBundle | null,
+  admin1Store: WorldAdmin1Store | null,
   mapMarks: Record<string, MapMarkRecord>
 ): { status: MapMarkStatus | null; isDerived: boolean } {
   const explicit = mapMarks[regionId]?.status;
@@ -80,21 +88,27 @@ export function getEffectiveStatus(
     for (const c of bundle.cities) {
       pick(mapMarks[c.id]?.status);
     }
+  } else if (region.props.level === 'country' && region.props.code && admin1Store) {
+    const children = admin1Store.entriesByCountryCode[region.props.code] || [];
+    for (const child of children) {
+      pick(mapMarks[child.id]?.status);
+    }
   }
 
   return { status: best, isDerived: Boolean(best) };
 }
 
 export function countSubRegionStatuses(
-  children: MapRegionFeature[],
+  children: Array<{ id: string }>,
   bundle: MapBundle,
+  admin1Store: WorldAdmin1Store | null,
   mapMarks: Record<string, MapMarkRecord>
 ): { been: number; lived: number; want: number; total: number } {
   let been = 0;
   let lived = 0;
   let want = 0;
   for (const child of children) {
-    const { status } = getEffectiveStatus(child.id, bundle, mapMarks);
+    const { status } = getEffectiveStatus(child.id, bundle, admin1Store, mapMarks);
     if (status === 'been') been++;
     else if (status === 'lived') lived++;
     else if (status === 'want') want++;
@@ -108,13 +122,16 @@ export function countSubRegionStatuses(
 
 interface RegionBottomSheetProps {
   bundle: MapBundle;
+  admin1Store: WorldAdmin1Store | null;
   region: MapRegionFeature;
   mapMarks: Record<string, MapMarkRecord>;
   showChinaProvinces: boolean;
   onToggleChinaProvinces: () => void;
   expandedProvinceId: string | null;
   onToggleExpandProvince: (provinceId: string) => void;
-  onSelectRegion: (region: MapRegionFeature, fly?: boolean) => void;
+  expandedCountryCode: string | null;
+  onToggleExpandCountry: (countryCode: string) => void;
+  onSelectRegionById: (regionId: string, fly?: boolean) => void;
   onSetMark: (regionId: string, status: MapMarkStatus | null) => void;
   onResetWorld: () => void;
   onClose: () => void;
@@ -122,13 +139,16 @@ interface RegionBottomSheetProps {
 
 export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
   bundle,
+  admin1Store,
   region,
   mapMarks,
   showChinaProvinces,
   onToggleChinaProvinces,
   expandedProvinceId,
   onToggleExpandProvince,
-  onSelectRegion,
+  expandedCountryCode,
+  onToggleExpandCountry,
+  onSelectRegionById,
   onSetMark,
   onResetWorld,
   onClose,
@@ -137,12 +157,15 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
 
   const explicitStatus = mapMarks[region.id]?.status || null;
   const effective = useMemo(
-    () => getEffectiveStatus(region.id, bundle, mapMarks),
-    [region.id, bundle, mapMarks]
+    () => getEffectiveStatus(region.id, bundle, admin1Store, mapMarks),
+    [region.id, bundle, admin1Store, mapMarks]
   );
 
   // Determine children for sub-region counter & quick-select drawer
-  const { children, childLabel } = useMemo(() => {
+  const { children, childLabel } = useMemo((): {
+    children: Array<{ id: string; props: MapRegionProps }>;
+    childLabel: string;
+  } => {
     if (region.id === 'world:156') {
       return { children: bundle.provinces, childLabel: '省级行政区' };
     }
@@ -150,26 +173,58 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
       const list = bundle.citiesByProvinceId[region.id] || [];
       return { children: list, childLabel: region.props.childType || '地级市' };
     }
-    return { children: [] as MapRegionFeature[], childLabel: '' };
-  }, [region, bundle]);
+    if (region.props.level === 'country' && region.props.code && admin1Store) {
+      const list = admin1Store.entriesByCountryCode[region.props.code] || [];
+      return { children: list, childLabel: region.props.childType || '省级区划' };
+    }
+    return { children: [], childLabel: '' };
+  }, [region, bundle, admin1Store]);
 
   const subCounts = useMemo(
-    () => countSubRegionStatuses(children, bundle, mapMarks),
-    [children, bundle, mapMarks]
+    () => countSubRegionStatuses(children, bundle, admin1Store, mapMarks),
+    [children, bundle, admin1Store, mapMarks]
   );
 
-  // Breadcrumbs: World > Continent > China > Province > City/District
+  // Breadcrumbs: World > Continent > Country > Province > City/District
+  const isChinaSub = region.id.startsWith('cn:');
+  const isForeignAdmin1 = region.props.level === 'admin1';
   const parentProvince =
     region.props.parentId && region.props.parentId.startsWith('cn:')
       ? bundle.regionsById[region.props.parentId]
       : null;
-  const chinaRegion = bundle.regionsById['world:156'];
-  const isChinaSub = region.id.startsWith('cn:');
-  const continentLabel = isChinaSub ? '亚洲' : region.props.continent || '世界';
-  const flagBadge = isChinaSub ? '🇨🇳' : region.props.flag || '🌐';
+  const parentCountry = isChinaSub
+    ? bundle.regionsById['world:156']
+    : isForeignAdmin1 && region.props.parentId
+      ? bundle.regionsById[region.props.parentId]
+      : null;
+
+  const continentLabel = isChinaSub
+    ? '亚洲'
+    : region.props.continent || parentCountry?.props.continent || '世界';
+  const flagBadge = isChinaSub
+    ? '🇨🇳'
+    : region.props.flag || parentCountry?.props.flag || '🌐';
 
   const isProvinceExpanded =
     region.props.level === 'province' && expandedProvinceId === region.id;
+  const foreignCountryCode =
+    region.props.level === 'country' && region.id !== 'world:156'
+      ? region.props.code || null
+      : isForeignAdmin1
+        ? region.props.countryCode || null
+        : null;
+  const foreignChildLabel =
+    region.props.level === 'country'
+      ? region.props.childType || '省级区划'
+      : parentCountry?.props.childType || '省级区划';
+  const hasForeignSubdivisions = Boolean(
+    foreignCountryCode &&
+      admin1Store &&
+      (admin1Store.entriesByCountryCode[foreignCountryCode]?.length || 0) > 0
+  );
+  const isForeignCountryExpanded = Boolean(
+    foreignCountryCode && expandedCountryCode === foreignCountryCode
+  );
 
   const handleToggleStatus = (target: MapMarkStatus) => {
     if (explicitStatus === target) {
@@ -201,7 +256,7 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
           <ChevronRight size={12} className="map-crumb-sep" />
           <span className="map-crumb-static">{continentLabel}</span>
 
-          {isChinaSub && chinaRegion && (
+          {parentCountry && (
             <>
               <ChevronRight size={12} className="map-crumb-sep" />
               <button
@@ -209,10 +264,10 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
                 className="map-crumb-btn"
                 onClick={() => {
                   setChildListOpen(false);
-                  onSelectRegion(chinaRegion, true);
+                  onSelectRegionById(parentCountry.id, true);
                 }}
               >
-                中国
+                {parentCountry.props.name}
               </button>
             </>
           )}
@@ -225,7 +280,7 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
                 className="map-crumb-btn"
                 onClick={() => {
                   setChildListOpen(false);
-                  onSelectRegion(parentProvince, true);
+                  onSelectRegionById(parentProvince.id, true);
                 }}
               >
                 {parentProvince.props.name}
@@ -292,6 +347,22 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
             </span>
           </button>
         )}
+
+        {foreignCountryCode && hasForeignSubdivisions && (
+          <button
+            id="map-toggle-foreign-provinces-btn"
+            type="button"
+            className={`map-sheet-action-btn ${isForeignCountryExpanded ? 'active' : ''}`}
+            onClick={() => onToggleExpandCountry(foreignCountryCode)}
+          >
+            {isForeignCountryExpanded ? <EyeOff size={14} /> : <Eye size={14} />}
+            <span>
+              {isForeignCountryExpanded
+                ? `隐藏${foreignChildLabel}`
+                : `展开${foreignChildLabel}`}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* 3 Status Pills: 去过 / 住过 / 想去 */}
@@ -355,7 +426,7 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
           {childListOpen && (
             <div className="map-subregion-grid" role="list">
               {children.map((child) => {
-                const eff = getEffectiveStatus(child.id, bundle, mapMarks);
+                const eff = getEffectiveStatus(child.id, bundle, admin1Store, mapMarks);
                 return (
                   <button
                     key={child.id}
@@ -363,7 +434,7 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
                     className={`map-subregion-chip ${eff.status ? `st-${eff.status}` : ''}`}
                     onClick={() => {
                       setChildListOpen(false);
-                      onSelectRegion(child, true);
+                      onSelectRegionById(child.id, true);
                     }}
                   >
                     <span
@@ -387,67 +458,79 @@ export const RegionBottomSheet: React.FC<RegionBottomSheetProps> = ({
 };
 
 // ============================================================
-// 2. Search Modal (Countries + China Provinces + Cities/Districts)
+// 2. Search Modal (Countries + China Provinces/Cities + Foreign Admin-1)
 // ============================================================
 
 interface MapSearchModalProps {
   open: boolean;
   bundle: MapBundle | null;
+  admin1Store: WorldAdmin1Store | null;
   mapMarks: Record<string, MapMarkRecord>;
-  onSelect: (region: MapRegionFeature) => void;
+  onSelectById: (regionId: string) => void;
   onClose: () => void;
 }
 
 export const MapSearchModal: React.FC<MapSearchModalProps> = ({
   open,
   bundle,
+  admin1Store,
   mapMarks,
-  onSelect,
+  onSelectById,
   onClose,
 }) => {
   const [query, setQuery] = useState('');
 
-  const results = useMemo(() => {
+  const results = useMemo((): Array<{ id: string; props: MapRegionProps }> => {
     if (!bundle) return [];
     const q = query.trim().toLowerCase();
     if (!q) {
-      // Quick curated picks: China + popular provinces/municipalities + popular countries
       const quickIds = [
         'world:156',
         'cn:110000',
         'cn:310000',
+        'cn:810000',
         'cn:370000',
         'cn:440000',
-        'cn:330000',
-        'cn:510000',
-        'cn:610000',
         'world:392',
+        'adm1:JP-29',
+        'adm1:JP-26',
+        'adm1:JP-13',
         'world:410',
+        'world:840',
         'world:250',
         'world:380',
         'world:826',
-        'world:840',
         'world:764',
-        'world:702',
       ];
-      return quickIds.map((id) => bundle.regionsById[id]).filter(Boolean);
+      return quickIds
+        .map((id): MapRegionFeature | Admin1IndexEntry | undefined =>
+          bundle.regionsById[id] || admin1Store?.entriesById[id]
+        )
+        .filter((x): x is MapRegionFeature | Admin1IndexEntry => Boolean(x));
     }
 
-    const exact: MapRegionFeature[] = [];
-    const starts: MapRegionFeature[] = [];
-    const contains: MapRegionFeature[] = [];
+    const exact: Array<{ id: string; props: MapRegionProps }> = [];
+    const starts: Array<{ id: string; props: MapRegionProps }> = [];
+    const contains: Array<{ id: string; props: MapRegionProps }> = [];
 
-    for (const r of bundle.allRegions) {
-      if (!r.haystack.includes(q)) continue;
-      const nameLower = r.props.name.toLowerCase();
-      if (nameLower === q) exact.push(r);
-      else if (nameLower.startsWith(q)) starts.push(r);
-      else contains.push(r);
-      if (exact.length + starts.length + contains.length >= 80) break;
+    const scan = (list: Array<{ id: string; props: MapRegionProps; haystack: string }>) => {
+      for (const r of list) {
+        if (!r.haystack.includes(q)) continue;
+        const nameLower = r.props.name.toLowerCase();
+        if (nameLower === q) exact.push(r);
+        else if (nameLower.startsWith(q)) starts.push(r);
+        else contains.push(r);
+        if (exact.length + starts.length + contains.length >= 100) return;
+      }
+    };
+
+    scan(bundle.allRegions);
+    if (admin1Store && exact.length + starts.length + contains.length < 100) {
+      scan(admin1Store.allEntries);
     }
 
     return [...exact, ...starts, ...contains].slice(0, 60);
-  }, [bundle, query]);
+  }, [bundle, admin1Store, query]);
 
   if (!open) return null;
 
@@ -469,7 +552,7 @@ export const MapSearchModal: React.FC<MapSearchModalProps> = ({
               id="map-search-input"
               type="search"
               className="map-search-input"
-              placeholder="搜国家、省份、地级市、直辖市区县（如 青岛 / 朝阳区 / 日本）"
+              placeholder="搜国家、省市、区县或海外州县（如 香港 / 奈良 / 加州）"
               value={query}
               autoFocus
               onChange={(e) => setQuery(e.target.value)}
@@ -507,13 +590,17 @@ export const MapSearchModal: React.FC<MapSearchModalProps> = ({
             </div>
           ) : (
             results.map((r) => {
-              const eff = bundle ? getEffectiveStatus(r.id, bundle, mapMarks) : { status: null, isDerived: false };
+              const eff = bundle
+                ? getEffectiveStatus(r.id, bundle, admin1Store, mapMarks)
+                : { status: null, isDerived: false };
               const subtitle =
                 r.props.level === 'country'
                   ? `${r.props.continent || ''}${r.props.nameEn ? ` · ${r.props.nameEn}` : ''}`
-                  : r.props.parentName
-                    ? `中国 · ${r.props.parentName} · ${getLevelLabel(r.props)}`
-                    : `中国 · ${getLevelLabel(r.props)}`;
+                  : r.props.level === 'admin1'
+                    ? `${r.props.parentName || ''}${r.props.nameEn ? ` · ${r.props.nameEn}` : ''}`
+                    : r.props.parentName
+                      ? `中国 · ${r.props.parentName} · ${getLevelLabel(r.props)}`
+                      : `中国 · ${getLevelLabel(r.props)}`;
 
               return (
                 <button
@@ -521,7 +608,7 @@ export const MapSearchModal: React.FC<MapSearchModalProps> = ({
                   type="button"
                   className="map-list-row"
                   onClick={() => {
-                    onSelect(r);
+                    onSelectById(r.id);
                     onClose();
                   }}
                 >
@@ -554,50 +641,72 @@ export const MapSearchModal: React.FC<MapSearchModalProps> = ({
 };
 
 // ============================================================
-// 3. Footprint Stats Drawer (World / China Provinces / China Cities)
+// 3. Footprint Stats Drawer (Countries / CN Provinces / CN Cities / Foreign Admin-1)
 // ============================================================
 
 interface MapStatsModalProps {
   open: boolean;
   bundle: MapBundle | null;
+  admin1Store: WorldAdmin1Store | null;
   mapMarks: Record<string, MapMarkRecord>;
-  onSelect: (region: MapRegionFeature) => void;
+  onSelectById: (regionId: string) => void;
   onClose: () => void;
 }
 
 export const MapStatsModal: React.FC<MapStatsModalProps> = ({
   open,
   bundle,
+  admin1Store,
   mapMarks,
-  onSelect,
+  onSelectById,
   onClose,
 }) => {
-  const [scope, setScope] = useState<'countries' | 'provinces' | 'cities'>('provinces');
+  const [scope, setScope] = useState<'countries' | 'provinces' | 'cities' | 'foreign'>('provinces');
   const [statusFilter, setStatusFilter] = useState<'all' | MapMarkStatus>('all');
 
   const summary = useMemo(() => {
     if (!bundle) return null;
-    const countGroup = (list: MapRegionFeature[]) => {
+    const countGroup = (list: Array<{ id: string; props: MapRegionProps }>) => {
       let been = 0;
       let lived = 0;
       let want = 0;
-      const marked: Array<{ region: MapRegionFeature; status: MapMarkStatus; isDerived: boolean }> = [];
+      const marked: Array<{
+        id: string;
+        props: MapRegionProps;
+        status: MapMarkStatus;
+        isDerived: boolean;
+      }> = [];
       for (const r of list) {
-        const eff = getEffectiveStatus(r.id, bundle, mapMarks);
+        const eff = getEffectiveStatus(r.id, bundle, admin1Store, mapMarks);
         if (eff.status === 'been') been++;
         else if (eff.status === 'lived') lived++;
         else if (eff.status === 'want') want++;
-        if (eff.status) marked.push({ region: r, status: eff.status, isDerived: eff.isDerived });
+        if (eff.status) {
+          marked.push({ id: r.id, props: r.props, status: eff.status, isDerived: eff.isDerived });
+        }
       }
       return { been, lived, want, visited: been + lived, total: list.length, marked };
     };
+
+    const foreignMarkedList = admin1Store
+      ? Object.keys(mapMarks)
+          .filter((id) => id.startsWith('adm1:'))
+          .map((id) => admin1Store.entriesById[id])
+          .filter((x): x is Admin1IndexEntry => Boolean(x))
+      : [];
+
+    const foreignStats = countGroup(foreignMarkedList);
 
     return {
       countries: countGroup(bundle.countries),
       provinces: countGroup(bundle.provinces),
       cities: countGroup(bundle.cities),
+      foreign: {
+        ...foreignStats,
+        total: admin1Store?.allEntries.length || 0,
+      },
     };
-  }, [bundle, mapMarks]);
+  }, [bundle, admin1Store, mapMarks]);
 
   if (!open || !summary) return null;
 
@@ -632,8 +741,8 @@ export const MapStatsModal: React.FC<MapStatsModalProps> = ({
         </div>
 
         <div className="sheet-body">
-          {/* 3 progress summary cards */}
-          <div className="map-stats-cards">
+          {/* 4 progress summary cards */}
+          <div className="map-stats-cards map-stats-cards-4">
             <button
               type="button"
               className={`map-stat-tile ${scope === 'countries' ? 'active' : ''}`}
@@ -643,11 +752,11 @@ export const MapStatsModal: React.FC<MapStatsModalProps> = ({
                 {summary.countries.visited}
                 <span>/{summary.countries.total}</span>
               </div>
-              <div className="map-stat-tile-label">国家与地区</div>
+              <div className="map-stat-tile-label">国家地区</div>
               <div className="map-stat-bar">
                 <div
                   style={{
-                    width: `${Math.min(100, (summary.countries.visited / summary.countries.total) * 100)}%`,
+                    width: `${Math.min(100, (summary.countries.visited / Math.max(1, summary.countries.total)) * 100)}%`,
                   }}
                 />
               </div>
@@ -666,7 +775,7 @@ export const MapStatsModal: React.FC<MapStatsModalProps> = ({
               <div className="map-stat-bar">
                 <div
                   style={{
-                    width: `${Math.min(100, (summary.provinces.visited / summary.provinces.total) * 100)}%`,
+                    width: `${Math.min(100, (summary.provinces.visited / Math.max(1, summary.provinces.total)) * 100)}%`,
                   }}
                 />
               </div>
@@ -681,11 +790,30 @@ export const MapStatsModal: React.FC<MapStatsModalProps> = ({
                 {summary.cities.visited}
                 <span>/{summary.cities.total}</span>
               </div>
-              <div className="map-stat-tile-label">地市与区县</div>
+              <div className="map-stat-tile-label">中国市县</div>
               <div className="map-stat-bar">
                 <div
                   style={{
-                    width: `${Math.min(100, (summary.cities.visited / summary.cities.total) * 100)}%`,
+                    width: `${Math.min(100, (summary.cities.visited / Math.max(1, summary.cities.total)) * 100)}%`,
+                  }}
+                />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className={`map-stat-tile ${scope === 'foreign' ? 'active' : ''}`}
+              onClick={() => setScope('foreign')}
+            >
+              <div className="map-stat-tile-num">
+                {summary.foreign.visited}
+                <span>处</span>
+              </div>
+              <div className="map-stat-tile-label">海外省州</div>
+              <div className="map-stat-bar">
+                <div
+                  style={{
+                    width: `${Math.min(100, summary.foreign.visited > 0 ? Math.max(8, (summary.foreign.visited / 100) * 100) : 0)}%`,
                   }}
                 />
               </div>
@@ -718,29 +846,29 @@ export const MapStatsModal: React.FC<MapStatsModalProps> = ({
             {filteredRows.length === 0 ? (
               <div className="empty-state" style={{ padding: '28px 12px' }}>
                 <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
-                  暂无对应标记，点地图任意区域即可开始打卡
+                  暂无对应标记，点地图任意国家、省市或海外州县即可开始打卡
                 </div>
               </div>
             ) : (
-              filteredRows.map(({ region, status, isDerived }) => (
+              filteredRows.map(({ id, props, status, isDerived }) => (
                 <button
-                  key={region.id}
+                  key={id}
                   type="button"
                   className="map-list-row"
                   onClick={() => {
-                    onSelect(region);
+                    onSelectById(id);
                     onClose();
                   }}
                 >
                   <span className="map-list-flag">
-                    {region.id.startsWith('cn:') ? '🇨🇳' : region.props.flag || '🌐'}
+                    {id.startsWith('cn:') ? '🇨🇳' : props.flag || '🌐'}
                   </span>
                   <div className="map-list-text">
-                    <div className="map-list-name">{region.props.name}</div>
+                    <div className="map-list-name">{props.name}</div>
                     <div className="map-list-sub">
-                      {region.props.parentName
-                        ? `${region.props.parentName} · ${getLevelLabel(region.props)}`
-                        : getLevelLabel(region.props)}
+                      {props.parentName
+                        ? `${props.parentName} · ${getLevelLabel(props)}`
+                        : getLevelLabel(props)}
                       {isDerived ? '（由下级点亮）' : ''}
                     </div>
                   </div>

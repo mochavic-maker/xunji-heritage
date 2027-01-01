@@ -3,18 +3,19 @@ import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 
-export type MapRegionLevel = 'country' | 'province' | 'city' | 'district';
+export type MapRegionLevel = 'country' | 'province' | 'city' | 'district' | 'admin1';
 
 export interface MapRegionProps {
   id: string;
   name: string;
   level: MapRegionLevel;
-  // Country fields
+  // Country & foreign admin-1 fields
   code?: string;
+  countryCode?: string;
   nameEn?: string;
   continent?: string;
   flag?: string;
-  // China fields
+  // China & hierarchy fields
   adcode?: string;
   parentId?: string;
   parentCode?: string;
@@ -35,8 +36,27 @@ export interface MapRegionFeature {
   bounds: [[number, number], [number, number]];
   /** Projected center point [x, y] */
   xy: [number, number];
+  /** Concise label displayed directly on the map */
+  shortLabel: string;
   /** Pre-computed lowercase search string */
   haystack: string;
+}
+
+export interface Admin1IndexEntry {
+  id: string;
+  props: MapRegionProps;
+  haystack: string;
+}
+
+export interface WorldAdmin1Store {
+  topo: Topology<Record<string, GeometryCollection<MapRegionProps>>>;
+  allEntries: Admin1IndexEntry[];
+  entriesById: Record<string, Admin1IndexEntry>;
+  entriesByCountryCode: Record<string, Admin1IndexEntry[]>;
+  /** Lazily decoded & projected features per ISO numeric country code */
+  getCountryFeatures: (countryCode: string) => MapRegionFeature[];
+  /** Lazily decode and return a single admin-1 feature by ID */
+  getFeatureById: (regionId: string) => MapRegionFeature | null;
 }
 
 export interface MapBundle {
@@ -52,7 +72,7 @@ export interface MapBundle {
 export const MAP_W = 1000;
 export const MAP_H = 660;
 
-// Clean Web Mercator projection clipped naturally around -58°..82° lat inside 1000x660
+// Clean Web Mercator projection inside 1000x660
 const projection = geoMercator()
   .scale(154)
   .translate([MAP_W / 2, MAP_H * 0.6]);
@@ -60,6 +80,72 @@ const projection = geoMercator()
 const pathGenerator = geoPath(projection);
 
 let cachedBundlePromise: Promise<MapBundle> | null = null;
+let cachedAdmin1Promise: Promise<WorldAdmin1Store> | null = null;
+
+/**
+ * Produces a concise, readable small map label without stripping essential identity.
+ */
+export function getShortMapLabel(props: MapRegionProps): string {
+  const n = props.name || '';
+  if (props.level === 'province') {
+    if (n.startsWith('内蒙古')) return '内蒙古';
+    if (n.startsWith('黑龙江')) return '黑龙江';
+    if (n.startsWith('新疆')) return '新疆';
+    if (n.startsWith('西藏')) return '西藏';
+    if (n.startsWith('宁夏')) return '宁夏';
+    if (n.startsWith('广西')) return '广西';
+    if (n.startsWith('香港')) return '香港';
+    if (n.startsWith('澳门')) return '澳门';
+    return n.replace(/[省市]$/, '');
+  }
+  if (props.level === 'city') {
+    if (n.endsWith('市') && n.length >= 3 && n.length <= 5) {
+      return n.slice(0, -1);
+    }
+    if (n.endsWith('地区') && n.length >= 4) {
+      return n.slice(0, -2);
+    }
+    if (n.includes('自治州')) {
+      const cleaned = n
+        .replace(
+          /(布依族|苗族|土家族|侗族|彝族|藏族|羌族|回族|白族|傣族|景颇族|哈尼族|壮族|傈僳族|蒙古族|哈萨克|柯尔克孜|朝鲜族|黎族)+/g,
+          ''
+        )
+        .replace(/自治州$/, '州');
+      return cleaned.length >= 2 ? cleaned : n.slice(0, 3);
+    }
+    return n;
+  }
+  if (props.level === 'district') {
+    // Keep concise district names like 朝阳区, 中西区, 湾仔区
+    if (n.length > 5 && n.endsWith('自治县')) {
+      return n.slice(0, 2) + '县';
+    }
+    return n;
+  }
+  if (props.level === 'admin1') {
+    if (n.endsWith('特别自治道')) return n.replace('特别自治道', '道');
+    if (n.endsWith('特别自治市')) return n.replace('特别自治市', '市');
+    if (n.endsWith('广域市')) return n.replace('广域市', '');
+    if (n.length > 7) return n.slice(0, 6);
+    return n;
+  }
+  return n;
+}
+
+function buildHaystack(props: MapRegionProps): string {
+  return [
+    props.name,
+    props.nameEn,
+    props.parentName,
+    props.continent,
+    props.adcode,
+    props.code,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+}
 
 function buildRegionFeature(f: Feature<Geometry, MapRegionProps>): MapRegionFeature | null {
   const props = f.properties;
@@ -75,27 +161,36 @@ function buildRegionFeature(f: Feature<Geometry, MapRegionProps>): MapRegionFeat
     [Number.isFinite(x1) ? x1 : MAP_W, Number.isFinite(y1) ? y1 : MAP_H],
   ];
 
+  // Prefer projected centroid from metadata when inside bounds, else pathGenerator.centroid / bbox center
   let xy: [number, number] = [
     (safeBounds[0][0] + safeBounds[1][0]) / 2,
     (safeBounds[0][1] + safeBounds[1][1]) / 2,
   ];
+  const pathCent = pathGenerator.centroid(f);
+  if (
+    Number.isFinite(pathCent[0]) &&
+    Number.isFinite(pathCent[1]) &&
+    pathCent[0] >= safeBounds[0][0] &&
+    pathCent[0] <= safeBounds[1][0] &&
+    pathCent[1] >= safeBounds[0][1] &&
+    pathCent[1] <= safeBounds[1][1]
+  ) {
+    xy = [pathCent[0], pathCent[1]];
+  }
   if (props.center && Array.isArray(props.center) && props.center.length === 2) {
     const projected = projection(props.center);
-    if (projected && Number.isFinite(projected[0]) && Number.isFinite(projected[1])) {
+    if (
+      projected &&
+      Number.isFinite(projected[0]) &&
+      Number.isFinite(projected[1]) &&
+      projected[0] >= safeBounds[0][0] - 4 &&
+      projected[0] <= safeBounds[1][0] + 4 &&
+      projected[1] >= safeBounds[0][1] - 4 &&
+      projected[1] <= safeBounds[1][1] + 4
+    ) {
       xy = [projected[0], projected[1]];
     }
   }
-
-  const haystack = [
-    props.name,
-    props.nameEn,
-    props.parentName,
-    props.continent,
-    props.adcode,
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
 
   return {
     id: props.id,
@@ -103,7 +198,8 @@ function buildRegionFeature(f: Feature<Geometry, MapRegionProps>): MapRegionFeat
     pathD,
     bounds: safeBounds,
     xy,
-    haystack,
+    shortLabel: getShortMapLabel(props),
+    haystack: buildHaystack(props),
   };
 }
 
@@ -170,7 +266,6 @@ export function loadMapBundle(): Promise<MapBundle> {
       const citiesByProvinceId: Record<string, MapRegionFeature[]> = {};
 
       for (const f of worldFc.features) {
-        // Filter out extreme Antarctica sliver below projection bottom if needed, keep all countries
         const built = buildRegionFeature(f);
         if (!built) continue;
         countries.push(built);
@@ -197,9 +292,7 @@ export function loadMapBundle(): Promise<MapBundle> {
         }
       }
 
-      // Compute clean China bounding box from provinces
       const chinaBounds = unionBounds(provinces);
-      // Sync China country feature bounds with provincial bounds so "Zoom to China" frames all 34 provinces nicely
       if (regionsById['world:156']) {
         regionsById['world:156'] = {
           ...regionsById['world:156'],
@@ -227,6 +320,90 @@ export function loadMapBundle(): Promise<MapBundle> {
   return cachedBundlePromise;
 }
 
+/**
+ * Loads the global foreign Admin-1 TopoJSON (207 countries, 4,469 provinces/states/prefectures).
+ * Decodes each country's SVG paths lazily on demand so boot & search remain instant on iPhone.
+ */
+export function loadWorldAdmin1(): Promise<WorldAdmin1Store> {
+  if (cachedAdmin1Promise) return cachedAdmin1Promise;
+
+  const base = import.meta.env.BASE_URL || '/';
+
+  cachedAdmin1Promise = fetch(`${base}data/map/world-admin1.topo.json`)
+    .then((r) => {
+      if (!r.ok) throw new Error('全球省级区划数据加载失败');
+      return r.json() as Promise<Topology<Record<string, GeometryCollection<MapRegionProps>>>>;
+    })
+    .then((topo) => {
+      const allEntries: Admin1IndexEntry[] = [];
+      const entriesById: Record<string, Admin1IndexEntry> = {};
+      const entriesByCountryCode: Record<string, Admin1IndexEntry[]> = {};
+      const decodedCache = new Map<string, MapRegionFeature[]>();
+      const decodedById = new Map<string, MapRegionFeature>();
+
+      for (const [cc, col] of Object.entries(topo.objects)) {
+        const list: Admin1IndexEntry[] = [];
+        for (const geom of col.geometries) {
+          const props = geom.properties as MapRegionProps | undefined;
+          if (!props || !props.id) continue;
+          const entry: Admin1IndexEntry = {
+            id: props.id,
+            props,
+            haystack: buildHaystack(props),
+          };
+          list.push(entry);
+          allEntries.push(entry);
+          entriesById[entry.id] = entry;
+        }
+        entriesByCountryCode[cc] = list;
+      }
+
+      const getCountryFeatures = (countryCode: string): MapRegionFeature[] => {
+        const hit = decodedCache.get(countryCode);
+        if (hit) return hit;
+        const obj = topo.objects[countryCode];
+        if (!obj) {
+          decodedCache.set(countryCode, []);
+          return [];
+        }
+        const fc = feature(topo, obj) as unknown as FeatureCollection<Geometry, MapRegionProps>;
+        const builtList: MapRegionFeature[] = [];
+        for (const f of fc.features) {
+          const built = buildRegionFeature(f);
+          if (!built) continue;
+          builtList.push(built);
+          decodedById.set(built.id, built);
+        }
+        decodedCache.set(countryCode, builtList);
+        return builtList;
+      };
+
+      const getFeatureById = (regionId: string): MapRegionFeature | null => {
+        const cached = decodedById.get(regionId);
+        if (cached) return cached;
+        const entry = entriesById[regionId];
+        if (!entry?.props.countryCode) return null;
+        getCountryFeatures(entry.props.countryCode);
+        return decodedById.get(regionId) || null;
+      };
+
+      return {
+        topo,
+        allEntries,
+        entriesById,
+        entriesByCountryCode,
+        getCountryFeatures,
+        getFeatureById,
+      };
+    })
+    .catch((err) => {
+      cachedAdmin1Promise = null;
+      throw err;
+    });
+
+  return cachedAdmin1Promise;
+}
+
 export function getLevelLabel(props: MapRegionProps): string {
   if (props.level === 'country') return props.continent || '国家/地区';
   if (props.level === 'province') {
@@ -235,5 +412,6 @@ export function getLevelLabel(props: MapRegionProps): string {
     return '省级行政区';
   }
   if (props.level === 'district') return '区县/分区';
+  if (props.level === 'admin1') return '一级行政区';
   return '地级行政区';
 }
