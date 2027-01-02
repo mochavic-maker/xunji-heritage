@@ -3609,3 +3609,387 @@ img {
   line-height: 1.55;
 }
 
+/* ============================================================
+   Street Heritage Map (Tencent GL + Overseas Carto/OSM)
+   ============================================================ */
+
+.map-quick-pill.street-cta-pill {
+  background: rgba(31, 111, 120, 0.92);
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.street-map-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #ECEAE4;
+  overflow: hidden;
+}
+
+.street-topbar {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(8px + var(--safe-top)) 12px 8px;
+  background: rgba(22, 47, 56, 0.94);
+  backdrop-filter: saturate(160%) blur(14px);
+  -webkit-backdrop-filter: saturate(160%) blur(14px);
+  color: #FFFFFF;
+  flex-shrink: 0;
+}
+
+.street-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.street-back-btn:active {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.street-provider-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  gap: 2px;
+}
+
+.street-provider-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.8);
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.street-provider-tab.active {
+  background: #FFFFFF;
+  color: #162F38;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+.street-filter-bar {
+  position: relative;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: rgba(255, 255, 255, 0.92);
+  border-bottom: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+
+.street-filter-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.map-poi-chip {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.map-poi-chip.active {
+  background: var(--cinnabar);
+  border-color: var(--cinnabar);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.map-poi-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border-strong);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+.street-map-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.street-map-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.street-key-gate {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 18px;
+  background: linear-gradient(180deg, #F6F3EC 0%, #EAE5DA 100%);
+  overflow-y: auto;
+}
+
+.street-key-card {
+  width: 100%;
+  max-width: 360px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  padding: 24px 20px;
+  box-shadow: var(--shadow-sheet);
+  text-align: center;
+}
+
+.street-key-icon {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 12px;
+  border-radius: 14px;
+  background: var(--cinnabar-soft);
+  color: var(--cinnabar);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.street-key-card h3 {
+  margin: 0 0 8px;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  color: var(--ink-primary);
+}
+
+.street-key-card p {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  line-height: 1.6;
+}
+
+.street-key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.street-status-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.street-error-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 24;
+  width: calc(100% - 36px);
+  max-width: 340px;
+  background: rgba(255, 255, 255, 0.97);
+  border-radius: var(--radius-lg);
+  padding: 18px;
+  box-shadow: var(--shadow-sheet);
+  text-align: center;
+}
+
+.street-error-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--cinnabar);
+  margin-bottom: 6px;
+}
+
+.street-error-card p {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.street-error-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.street-right-dock {
+  position: absolute;
+  right: 12px;
+  bottom: 76px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 14px;
+  padding: 5px 4px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14);
+  gap: 2px;
+}
+
+.street-dock-btn {
+  width: 44px;
+  padding: 6px 2px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: #1E293B;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.street-dock-btn:active {
+  background: rgba(15, 23, 42, 0.06);
+}
+
+.street-dock-divider {
+  width: 28px;
+  height: 1px;
+  background: rgba(15, 23, 42, 0.1);
+  margin: 2px 0;
+}
+
+.street-dock-zoom-btn {
+  width: 40px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #1E293B;
+}
+
+.street-dock-zoom-btn:active {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.street-bottom-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
+  font-size: 12px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.street-bottom-pill strong {
+  color: var(--cinnabar);
+  font-weight: 700;
+}
+
+.street-bottom-sep {
+  opacity: 0.4;
+}
+
+/* Overseas Leaflet custom pin + pill label */
+.street-leaflet-pin-wrap {
+  background: transparent !important;
+  border: none !important;
+  overflow: visible !important;
+}
+
+.street-leaflet-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #FFFFFF;
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.28);
+}
+
+.street-leaflet-dot.cluster {
+  width: 28px;
+  height: 28px;
+  font-size: 10.5px;
+}
+
+.street-leaflet-label {
+  position: absolute;
+  left: 0;
+  top: 15px;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+  color: #1E293B;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.street-leaflet-label.checked {
+  background: rgba(255, 245, 245, 0.96);
+  border-color: rgba(184, 59, 42, 0.35);
+  color: #991B1B;
+}
+
+

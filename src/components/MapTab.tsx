@@ -5,6 +5,7 @@ import {
   Globe2,
   HardDrive,
   Layers,
+  Map as StreetMapIcon,
   MapPin,
   Minus,
   Plus,
@@ -44,6 +45,7 @@ import {
   STATUS_CONFIG,
 } from './MapModals';
 import { NearbyHeritageModal, PoiSpotModal } from './MapPoiModals';
+import { StreetHeritageMap } from './StreetHeritageMap';
 
 interface CameraState {
   x: number;
@@ -121,6 +123,16 @@ export const MapTab: React.FC = () => {
   const [expandedCountryCode, setExpandedCountryCode] = useState<string | null>(null);
   const [showAllChinaCities, setShowAllChinaCities] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
+  const [streetMode, setStreetMode] = useState(false);
+  const [streetInitialCenter, setStreetInitialCenter] = useState<{
+    lat: number;
+    lng: number;
+    zoom: number;
+  }>({ lat: 39.9087, lng: 116.3975, zoom: 11 });
+  const [streetNearbyCenter, setStreetNearbyCenter] = useState<{
+    lat: number;
+    lng: number;
+  } | null>(null);
 
   // Heritage POI markers & Nearby discovery state
   const [showPois, setShowPois] = useState(false);
@@ -1167,20 +1179,93 @@ export const MapTab: React.FC = () => {
     return out;
   }, [focusedItemPin, camera, vpSize, visibleCopies]);
 
+  const handleEnterStreetMode = useCallback(() => {
+    let lat = currentMapCenter.lat;
+    let lng = currentMapCenter.lng;
+    let zoom = clamp(Math.round(Math.log2(Math.max(1, cameraRef.current.k) * 3.2)) + 3, 5, 14);
+
+    if (selectedRegion?.props.center && selectedRegion.props.center.length === 2) {
+      lng = selectedRegion.props.center[0];
+      lat = selectedRegion.props.center[1];
+      zoom =
+        selectedRegion.props.level === 'district'
+          ? 12
+          : selectedRegion.props.level === 'city'
+            ? 11
+            : selectedRegion.props.level === 'province'
+              ? 7
+              : 6;
+    } else if (cameraRef.current.k < 2.2) {
+      // If user was zoomed all the way out on the globe, open comfortably on Beijing center
+      lat = 39.9087;
+      lng = 116.3975;
+      zoom = 11;
+    }
+
+    setStreetInitialCenter({ lat, lng, zoom });
+    setStreetMode(true);
+  }, [currentMapCenter, selectedRegion]);
+
   return (
     <div className="map-tab-root">
-      {/* Floating dark translucent top toolbar */}
-      <header className="map-topbar">
-        <div className="map-topbar-left">
-          <button
-            id="map-stats-open-btn"
-            type="button"
-            className="map-tool-btn"
-            aria-label="打开足迹统计"
-            title="足迹统计"
-            onClick={() => setStatsOpen(true)}
-          >
-            <BarChart3 size={18} />
+      {streetMode ? (
+        <StreetHeritageMap
+          allItems={allItems}
+          checkins={checkins}
+          initialCenter={streetInitialCenter}
+          poiListFilter={poiListFilter}
+          setPoiListFilter={setPoiListFilter}
+          poiStatusFilter={poiStatusFilter}
+          setPoiStatusFilter={setPoiStatusFilter}
+          onExitStreetMode={() => {
+            setStreetMode(false);
+            setStreetNearbyCenter(null);
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenNearby={(lat, lng) => {
+            setStreetNearbyCenter({ lat, lng });
+            setNearbyOpen(true);
+          }}
+          onOpenItemDetail={openItemDetail}
+          onOpenSpotModal={(items, title) => {
+            const first = items[0];
+            if (!first) return;
+            const checkedCount = items.filter((it) => Boolean(checkins[it.id])).length;
+            setActivePoiCluster({
+              key: `street_${first.id}`,
+              sx: 0,
+              sy: 0,
+              bounds: [
+                [0, 0],
+                [0, 0],
+              ],
+              isSingleSpot: true,
+              lat: first.lat ?? streetInitialCenter.lat,
+              lng: first.lng ?? streetInitialCenter.lng,
+              label: title,
+              precision: first.coordPrecision || 'exact',
+              primaryListId: first.listId,
+              totalCount: items.length,
+              checkedCount,
+              items,
+            });
+          }}
+          showToast={showToast}
+        />
+      ) : (
+        <>
+          {/* Floating dark translucent top toolbar */}
+          <header className="map-topbar">
+            <div className="map-topbar-left">
+              <button
+                id="map-stats-open-btn"
+                type="button"
+                className="map-tool-btn"
+                aria-label="打开足迹统计"
+                title="足迹统计"
+                onClick={() => setStatsOpen(true)}
+              >
+                <BarChart3 size={18} />
           </button>
 
           <div className="map-topbar-title-group">
@@ -1283,6 +1368,17 @@ export const MapTab: React.FC = () => {
         >
           <MapPin size={12} />
           <span>文物点</span>
+        </button>
+
+        <button
+          id="map-open-street-btn"
+          type="button"
+          className="map-quick-pill street-cta-pill"
+          onClick={handleEnterStreetMode}
+          title="切换至腾讯高清街道古迹地图（支持海外免Key街道底图）"
+        >
+          <StreetMapIcon size={12} />
+          <span>街道图</span>
         </button>
 
         <button
@@ -1767,6 +1863,8 @@ export const MapTab: React.FC = () => {
           onClose={() => setSelectedRegionId(null)}
         />
       )}
+        </>
+      )}
 
       {/* Region Heritage Checklist Drawer */}
       <RegionHeritageModal
@@ -1805,11 +1903,17 @@ export const MapTab: React.FC = () => {
         checkins={checkins}
         weiboLinksByItemId={weiboLinksByItemId}
         userLocation={userLocation}
-        mapCenter={currentMapCenter}
+        mapCenter={streetMode && streetNearbyCenter ? streetNearbyCenter : currentMapCenter}
         locating={locatingGps}
         locateError={locateError}
         onRequestGps={handleRequestGps}
-        onLocateItem={handleLocateHeritageItem}
+        onLocateItem={(item) => {
+          if (streetMode && typeof item.lat === 'number' && typeof item.lng === 'number') {
+            setNearbyOpen(false);
+            setStreetMode(false);
+          }
+          handleLocateHeritageItem(item);
+        }}
         onToggleCheckin={async (itemId) => {
           const wasChecked = Boolean(checkins[itemId]);
           await toggleCheckin(itemId);

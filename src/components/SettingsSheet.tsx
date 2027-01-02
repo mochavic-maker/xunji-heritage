@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, HardDrive, ShieldCheck, Upload, X } from 'lucide-react';
+import { Download, HardDrive, KeyRound, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { exportFullBackupZip, importFullBackupZip, triggerFileDownload } from '../lib/backup';
 import { getStorageStats } from '../lib/db';
+import { getTencentMapKey, setTencentMapKey } from '../lib/mapSettings';
 import type { StorageStats } from '../types/heritage';
 
 export const SettingsSheet: React.FC = () => {
@@ -10,14 +11,33 @@ export const SettingsSheet: React.FC = () => {
   const [stats, setStats] = useState<StorageStats | null>(null);
   const [busy, setBusy] = useState(false);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [tencentKeyInput, setTencentKeyInput] = useState('');
+  const [savedKey, setSavedKey] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!settingsOpen) return;
     getStorageStats().then(setStats);
+    const curKey = getTencentMapKey();
+    setSavedKey(curKey);
+    setTencentKeyInput(curKey);
   }, [settingsOpen]);
 
   if (!settingsOpen) return null;
+
+  const handleSaveTencentKey = () => {
+    const cleaned = setTencentMapKey(tencentKeyInput);
+    setSavedKey(cleaned);
+    setTencentKeyInput(cleaned);
+    showToast(cleaned ? '已保存腾讯地图 Key（仅存本机）' : '已清除腾讯地图 Key');
+  };
+
+  const handleClearTencentKey = () => {
+    setTencentMapKey('');
+    setSavedKey('');
+    setTencentKeyInput('');
+    showToast('已清除本机腾讯地图 Key');
+  };
 
   const handleExport = async () => {
     setBusy(true);
@@ -77,7 +97,7 @@ export const SettingsSheet: React.FC = () => {
     >
       <div className="sheet-panel">
         <div className="sheet-header">
-          <h2 className="sheet-title">本机数据与备份</h2>
+          <h2 className="sheet-title">本机数据与设置</h2>
           <button
             type="button"
             className="icon-btn"
@@ -101,6 +121,65 @@ export const SettingsSheet: React.FC = () => {
             <div className="stat-card">
               <div className="stat-card-num">{stats?.mapMarkCount ?? '—'}</div>
               <div className="stat-card-label">地图足迹</div>
+            </div>
+          </div>
+
+          <div className="settings-card">
+            <h4 style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <KeyRound size={16} color="var(--cinnabar)" />
+                街道地图 · 腾讯位置服务 Key
+              </span>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 600,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  background: savedKey ? 'rgba(43, 108, 91, 0.12)' : 'var(--bg-subtle)',
+                  color: savedKey ? 'var(--jade)' : 'var(--ink-muted)',
+                }}
+              >
+                {savedKey ? '已配置' : '未配置'}
+              </span>
+            </h4>
+            <p style={{ marginBottom: 8 }}>
+              仅保存在你手机本机，绝不上传或写入代码库。配置后可在地图页切换<strong>「街道古迹」</strong>模式，查看国内腾讯高清路网与全部古迹标注（海外 Carto/OSM 街道底图免 Key 直接可用）。
+            </p>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                id="settings-tencent-key-input"
+                type="text"
+                className="weibo-input"
+                style={{ flex: 1, fontFamily: 'monospace', fontSize: 12.5 }}
+                placeholder="粘贴腾讯位置服务 Key（如 ABCD-EFGH-...）"
+                value={tencentKeyInput}
+                onChange={(e) => setTencentKeyInput(e.target.value)}
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+              <button
+                id="settings-tencent-key-save-btn"
+                type="button"
+                className="primary-cta"
+                style={{ padding: '8px 14px', fontSize: 13, flexShrink: 0 }}
+                onClick={handleSaveTencentKey}
+              >
+                保存
+              </button>
+              {savedKey && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="清除 Key"
+                  title="清除 Key"
+                  onClick={handleClearTencentKey}
+                  style={{ flexShrink: 0 }}
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
             </div>
           </div>
 
