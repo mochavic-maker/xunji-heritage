@@ -17,6 +17,7 @@ import { HERITAGE_LISTS, LIST_META_MAP } from '../data/listRegistry';
 import {
   invertMapPoint,
   loadMapBundle,
+  loadProvinceCounties,
   loadWorldAdmin1,
   MAP_H,
   MAP_LEFT,
@@ -688,6 +689,37 @@ export const MapTab: React.FC = () => {
     [selectedRegionId, resolveRegionById]
   );
 
+  // Lazily load county-level visual boundaries (display-only, no check-in or item grouping)
+  // whenever a non-municipality Mainland prefecture-level city is selected.
+  const [selectedCityCounties, setSelectedCityCounties] = useState<MapRegionFeature[]>([]);
+
+  useEffect(() => {
+    const props = selectedRegion?.props;
+    if (
+      !selectedRegion ||
+      !props ||
+      props.level !== 'city' ||
+      !props.adcode ||
+      !props.adcode.endsWith('00') ||
+      !props.parentCode ||
+      props.parentCode === '710000'
+    ) {
+      setSelectedCityCounties([]);
+      return;
+    }
+
+    let cancelled = false;
+    const cityId = selectedRegion.id;
+    loadProvinceCounties(props.parentCode).then((byCity) => {
+      if (cancelled) return;
+      setSelectedCityCounties(byCity[cityId] || []);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRegion]);
+
   // Quick badge counter for top bar
   const visitedSummary = useMemo(() => {
     if (!bundle) return { countries: 0, provinces: 0, cities: 0 };
@@ -798,9 +830,11 @@ export const MapTab: React.FC = () => {
       if (!force && Math.max(sw, sh) < minScreenW) return;
 
       const text = feat.shortLabel;
-      const estW = Math.max(22, text.length * 10 + 6);
-      const estH = 14;
+      const isCounty = feat.props.level === 'county';
+      const estW = isCounty ? Math.max(18, text.length * 8.5 + 4) : Math.max(22, text.length * 10 + 6);
+      const estH = isCounty ? 12 : 14;
 
+      let placedAny = false;
       for (const copy of visibleCopies) {
         const sx = (feat.xy[0] + copy * WORLD_PERIOD) * k + tx;
         if (sx < -20 || sx > vw + 20) continue;
@@ -831,14 +865,35 @@ export const MapTab: React.FC = () => {
           isSelected: feat.id === selectedRegionId,
           level: feat.props.level,
         });
+        placedAny = true;
       }
+      return placedAny;
     };
 
     // Priority 0: Currently selected region ALWAYS shows its label unless it is an expanded parent showing child labels
+    const selectedCitySpan =
+      selectedRegion && selectedCityCounties.length > 0
+        ? Math.max(
+            (selectedRegion.bounds[1][0] - selectedRegion.bounds[0][0]) * k,
+            (selectedRegion.bounds[1][1] - selectedRegion.bounds[0][1]) * k
+          )
+        : 0;
+    const showCountyLabels = selectedCityCounties.length > 0 && selectedCitySpan >= 42;
+
+    let placedCountyCount = 0;
+    if (showCountyLabels) {
+      for (const county of selectedCityCounties) {
+        if (tryPlace(county, 14, false)) {
+          placedCountyCount += 1;
+        }
+      }
+    }
+
     const isExpandedParent = Boolean(
       selectedRegion &&
         ((selectedRegion.id === 'world:156' && showChinaProvinces) ||
           selectedRegion.id === expandedProvinceId ||
+          placedCountyCount > 0 ||
           (selectedRegion.props.level === 'country' &&
             selectedRegion.props.code &&
             selectedRegion.props.code === expandedCountryCode &&
@@ -889,6 +944,7 @@ export const MapTab: React.FC = () => {
     visibleCopies,
     selectedRegion,
     selectedRegionId,
+    selectedCityCounties,
     visibleCities,
     showAllChinaCities,
     expandedForeignFeatures,
@@ -1514,6 +1570,22 @@ export const MapTab: React.FC = () => {
                             />
                           );
                         })}
+                      </g>
+                    )}
+
+                    {/* Layer 3b: Display-only County/District Borders inside selected non-municipality prefecture city */}
+                    {selectedCityCounties.length > 0 && chinaVisibleInCopy && (
+                      <g className="map-layer-city-counties" pointerEvents="none">
+                        {selectedCityCounties.map((county) => (
+                          <path
+                            key={`county-${county.id}`}
+                            d={county.pathD}
+                            fill="none"
+                            stroke="rgba(15, 23, 42, 0.46)"
+                            strokeWidth={0.75}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
                       </g>
                     )}
 

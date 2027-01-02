@@ -4,7 +4,7 @@ import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import { usesGcj02MapLayer, wgs84ToGcj02 } from '../lib/geo';
 
-export type MapRegionLevel = 'country' | 'province' | 'city' | 'district' | 'admin1';
+export type MapRegionLevel = 'country' | 'province' | 'city' | 'district' | 'county' | 'admin1';
 
 export interface MapRegionProps {
   id: string;
@@ -18,6 +18,8 @@ export interface MapRegionProps {
   flag?: string;
   // China & hierarchy fields
   adcode?: string;
+  cityId?: string;
+  cityCode?: string;
   parentId?: string;
   parentCode?: string;
   parentName?: string;
@@ -152,10 +154,17 @@ export function getShortMapLabel(props: MapRegionProps): string {
     }
     return n;
   }
-  if (props.level === 'district') {
-    // Keep concise district names like 朝阳区, 中西区, 湾仔区
-    if (n.length > 5 && n.endsWith('自治县')) {
-      return n.slice(0, 2) + '县';
+  if (props.level === 'district' || props.level === 'county') {
+    // Keep concise district/county names like 朝阳区, 姑苏区, 昆山市; shorten long autonomous counties
+    if (n.length > 5 && (n.endsWith('自治县') || n.endsWith('自治旗'))) {
+      const suffix = n.endsWith('自治旗') ? '旗' : '县';
+      const cleaned = n
+        .replace(
+          /(布依族|苗族|土家族|侗族|彝族|藏族|羌族|回族|白族|傣族|景颇族|哈尼族|壮族|傈僳族|蒙古族|满族|瑶族|畲族|水族|拉祜族|佤族|纳西族|仡佬族|毛南族|仫佬族|东乡族|撒拉族|保安族|裕固族|土族|哈萨克|柯尔克孜|锡伯|塔吉克|朝鲜族|黎族|达斡尔族|鄂温克族|鄂伦春族|各族)+/g,
+          ''
+        )
+        .replace(/自治[县旗]$/, suffix);
+      return cleaned.length >= 2 && cleaned.length <= 5 ? cleaned : n.slice(0, 2) + suffix;
     }
     return n;
   }
@@ -495,6 +504,58 @@ export function loadWorldAdmin1(): Promise<WorldAdmin1Store> {
   return cachedAdmin1Promise;
 }
 
+const provinceCountiesCache = new Map<string, Promise<Record<string, MapRegionFeature[]>>>();
+
+/**
+ * Lazily fetches and projects county-level (区/县/县级市/旗) boundaries for a single
+ * non-municipality Mainland province, grouped by prefecture city ID (e.g. "cn:320500").
+ */
+export function loadProvinceCounties(
+  provCode: string
+): Promise<Record<string, MapRegionFeature[]>> {
+  const hit = provinceCountiesCache.get(provCode);
+  if (hit) return hit;
+
+  const base = import.meta.env.BASE_URL || '/';
+  const promise = fetch(`${base}data/map/counties/${provCode}.topo.json`)
+    .then((r) => {
+      if (!r.ok) return null;
+      return r.json() as Promise<Topology<{ counties: GeometryCollection<MapRegionProps> }>>;
+    })
+    .then((topo) => {
+      if (!topo || !topo.objects?.counties) return {};
+      const fc = feature(topo, topo.objects.counties) as unknown as FeatureCollection<
+        Geometry,
+        MapRegionProps
+      >;
+      const byCity: Record<string, MapRegionFeature[]> = {};
+      for (const f of fc.features) {
+        const built = buildRegionFeature(f);
+        if (!built) continue;
+        const cid = built.props.cityId || built.props.parentId;
+        if (!cid) continue;
+        if (!byCity[cid]) byCity[cid] = [];
+        byCity[cid].push(built);
+      }
+      // Sort counties inside each city by descending bounding-box area so major counties place labels first
+      for (const list of Object.values(byCity)) {
+        list.sort((a, b) => {
+          const areaA = (a.bounds[1][0] - a.bounds[0][0]) * (a.bounds[1][1] - a.bounds[0][1]);
+          const areaB = (b.bounds[1][0] - b.bounds[0][0]) * (b.bounds[1][1] - b.bounds[0][1]);
+          return areaB - areaA;
+        });
+      }
+      return byCity;
+    })
+    .catch(() => {
+      provinceCountiesCache.delete(provCode);
+      return {};
+    });
+
+  provinceCountiesCache.set(provCode, promise);
+  return promise;
+}
+
 export function getLevelLabel(props: MapRegionProps): string {
   if (props.level === 'country') return props.continent || '国家/地区';
   if (props.level === 'province') {
@@ -503,6 +564,7 @@ export function getLevelLabel(props: MapRegionProps): string {
     return '省级行政区';
   }
   if (props.level === 'district') return '区县/分区';
+  if (props.level === 'county') return '区县级行政区';
   if (props.level === 'admin1') return '一级行政区';
   return '地级行政区';
 }

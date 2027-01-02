@@ -69,10 +69,24 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,json}'],
+        globIgnores: ['data/map/counties/*.topo.json'],
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
+        runtimeCaching: [
+          {
+            urlPattern: /\/data\/map\/counties\/[^/]+\.topo\.json$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'xunji-china-counties-v1',
+              expiration: {
+                maxEntries: 40,
+                maxAgeSeconds: 365 * 24 * 60 * 60,
+              },
+            },
+          },
+        ],
       },
     }),
   ],

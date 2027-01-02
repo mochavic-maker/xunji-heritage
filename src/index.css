@@ -2506,6 +2506,14 @@ img {
   color: #1E293B;
 }
 
+.map-region-label.level-county {
+  font-size: 9px;
+  font-weight: 600;
+  color: #0F172A;
+  letter-spacing: 0.01em;
+  z-index: 2;
+}
+
 .map-region-label.selected {
   font-size: 11px;
   font-weight: 700;
