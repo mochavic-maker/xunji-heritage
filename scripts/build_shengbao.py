@@ -279,34 +279,42 @@ def parse_wikitext_coord(text: str) -> tuple[float, float] | None:
 # ============================================================
 
 
-def split_row_cells(row_lines: list[str]) -> list[str]:
-    cells: list[str] = []
+def split_row_cells(row_lines: list[str]) -> list[tuple[str, int, int]]:
+    """Parse wikitext table row lines into list of (cell_text, colspan, rowspan)."""
+    cells: list[tuple[str, int, int]] = []
+
+    def parse_cell_piece(p: str) -> tuple[str, int, int]:
+        colspan = 1
+        rowspan = 1
+        if "|" in p and not p.lstrip().startswith("[[") and not p.lstrip().startswith("{{"):
+            idx = p.find("|")
+            if "[[" not in p[:idx] and "{{" not in p[:idx]:
+                attrs = p[:idx]
+                cm = re.search(r'colspan\s*=\s*"?(\d+)"?', attrs, flags=re.I)
+                rm = re.search(r'rowspan\s*=\s*"?(\d+)"?', attrs, flags=re.I)
+                if cm:
+                    colspan = max(1, min(12, int(cm.group(1))))
+                if rm:
+                    rowspan = max(1, min(50, int(rm.group(1))))
+                p = p[idx + 1 :]
+        return (p.strip(), colspan, rowspan)
+
     for ln in row_lines:
         s = ln.strip()
         if not s or s.startswith("|-") or s.startswith("|+") or s.startswith("{|") or s.startswith("|}"):
             continue
         if s.startswith("!"):
-            parts = s[1:].split("!!")
-            for p in parts:
-                # Strip cell style attributes like width="15%"|
-                if "|" in p and not p.lstrip().startswith("[[") and not p.lstrip().startswith("{{"):
-                    idx = p.find("|")
-                    if "[[" not in p[:idx] and "{{" not in p[:idx]:
-                        p = p[idx + 1 :]
-                cells.append(p.strip())
+            for p in s[1:].split("!!"):
+                cells.append(parse_cell_piece(p))
         elif s.startswith("|"):
             # Handle lines starting with "||" (e.g. Shaanxi list: "||1||[[半坡遗址]]||...")
             body = s[2:] if s.startswith("||") else s[1:]
-            parts = body.split("||")
-            for p in parts:
-                if "|" in p and not p.lstrip().startswith("[[") and not p.lstrip().startswith("{{"):
-                    idx = p.find("|")
-                    if "[[" not in p[:idx] and "{{" not in p[:idx]:
-                        p = p[idx + 1 :]
-                cells.append(p.strip())
+            for p in body.split("||"):
+                cells.append(parse_cell_piece(p))
         else:
             if cells:
-                cells[-1] = (cells[-1] + " " + s).strip()
+                txt, cs, rs = cells[-1]
+                cells[-1] = ((txt + " " + s).strip(), cs, rs)
     return cells
 
 
@@ -322,6 +330,7 @@ def parse_wiki_page(
     text = re.sub(r"<!--[\s\S]*?-->", "", text)
     lines = text.splitlines()
 
+    is_municipality = prov in ("北京市", "天津市", "上海市", "重庆市")
     records: list[dict] = []
     cur_batch = default_batch
     cur_cat = ""
@@ -332,8 +341,9 @@ def parse_wiki_page(
     headers: list[str] = []
     col_map: dict[str, int] = {}
     row_buf: list[str] = []
-    # Track rowspan carry-over for merged batch/category/city cells
-    rowspan_carry: dict[int, tuple[str, int]] = {}  # col_idx -> (val, remaining_rows)
+    # Track rowspan carry-over: col_idx -> (val, remaining_rows)
+    rowspan_carry: dict[int, tuple[str, int]] = {}
+    last_parent_loc = ""
 
     def detect_cols(hdr_cells: list[str]) -> dict[str, int]:
         m: dict[str, int] = {}
@@ -362,8 +372,50 @@ def parse_wiki_page(
             m["name"] = 1 if "code" in m and m["code"] == 0 else 0
         return m
 
+    def expand_row_with_spans(parsed_cells: list[tuple[str, int, int]], update_carry: bool = True) -> list[str]:
+        """Expand colspan and apply/update rowspan_carry so every cell lands in its true column."""
+        out: list[str] = []
+        col = 0
+
+        def consume_carried():
+            nonlocal col
+            while col in rowspan_carry:
+                val, rem = rowspan_carry[col]
+                out.append(val)
+                if update_carry:
+                    if rem <= 1:
+                        del rowspan_carry[col]
+                    else:
+                        rowspan_carry[col] = (val, rem - 1)
+                col += 1
+
+        for txt, cs, rs in parsed_cells:
+            consume_carried()
+            for offset in range(cs):
+                cell_val = txt if offset == 0 else ""
+                out.append(cell_val)
+                if update_carry and rs > 1:
+                    rowspan_carry[col] = (cell_val, rs - 1)
+                col += 1
+
+        # Drain any trailing carried columns up to table width
+        max_col = max(len(headers), (max(rowspan_carry.keys()) + 1) if rowspan_carry else 0)
+        while col < max_col:
+            if col in rowspan_carry:
+                val, rem = rowspan_carry[col]
+                out.append(val)
+                if update_carry:
+                    if rem <= 1:
+                        del rowspan_carry[col]
+                    else:
+                        rowspan_carry[col] = (val, rem - 1)
+            else:
+                out.append("")
+            col += 1
+        return out
+
     def flush_row():
-        nonlocal headers, col_map, cur_batch, cur_cat
+        nonlocal headers, col_map, cur_batch, cur_cat, last_parent_loc
         if not row_buf:
             return
         sig_lines = [l.strip() for l in row_buf if l.strip() and not l.strip().startswith("|-") and not l.strip().startswith("|+")]
@@ -376,39 +428,59 @@ def parse_wiki_page(
         all_bang = sig_lines[0].startswith("!") and not has_pipe_cell
 
         if all_bang:
-            hdr_cells = split_row_cells(row_buf)
+            parsed_hdr = split_row_cells(row_buf)
             row_buf.clear()
-            if len(hdr_cells) == 1:
-                txt = clean_wiki(hdr_cells[0])
+            if len(parsed_hdr) == 1:
+                txt = clean_wiki(parsed_hdr[0][0])
                 bn = parse_batch_num(txt, prov)
                 if bn:
                     cur_batch = bn
                 if any(k in txt for k in ("古遗址", "古墓葬", "古建筑", "石窟", "石刻", "近现代", "革命")):
                     cur_cat = normalize_category(txt)
-            elif len(hdr_cells) >= 2:
-                # Ignore summary statistics tables (e.g. Hainan overview table with "公布文号" / "文保单位总数")
+                return
+            hdr_cells: list[str] = []
+            for txt, cs, _ in parsed_hdr:
+                hdr_cells.append(txt)
+                for _ in range(cs - 1):
+                    hdr_cells.append("")
+            if len(hdr_cells) >= 2:
+                # Ignore summary statistics tables (e.g. Hainan/Beijing/Shanghai overview tables)
                 joined_h = " ".join(clean_wiki(h) for h in hdr_cells)
-                if "文保单位总数" in joined_h or "公布文号" in joined_h:
+                if (
+                    "文保单位总数" in joined_h
+                    or "公布文号" in joined_h
+                    or "文保单位数量" in joined_h
+                    or "文物保护单位数量" in joined_h
+                    or "区名称" in joined_h
+                    or ("公布日期" in joined_h and "数量" in joined_h and "名称" not in joined_h)
+                ):
                     col_map = {}
+                    rowspan_carry.clear()
                     return
                 headers = hdr_cells
                 col_map = detect_cols(hdr_cells)
+                rowspan_carry.clear()
+                last_parent_loc = ""
             return
 
         if not col_map:
             row_buf.clear()
             return
 
-        raw_cells = split_row_cells(row_buf)
+        parsed_cells = split_row_cells(row_buf)
         row_buf.clear()
-        if len(raw_cells) == 1:
-            txt = clean_wiki(raw_cells[0])
+
+        # Single full-width divider row inside a table (e.g. colspan="7" | 古建筑)
+        if len(parsed_cells) == 1 and not rowspan_carry:
+            txt = clean_wiki(parsed_cells[0][0])
             bn = parse_batch_num(txt, prov)
             if bn:
                 cur_batch = bn
             if any(k in txt for k in ("古遗址", "古墓葬", "古建筑", "石窟", "石刻", "近现代", "革命")):
                 cur_cat = normalize_category(txt)
             return
+
+        raw_cells = expand_row_with_spans(parsed_cells, update_carry=True)
         if len(raw_cells) < 2:
             return
 
@@ -424,13 +496,17 @@ def parse_wiki_page(
             return
         if name in ("名称", "项目名称", "文物名称", "合计", "总计", "小计", "序号", "编号"):
             return
-        if re.match(r"^(?:第[一二三四五六七八九十]+批|一、|二、|三、|四、|五、|六、)", name):
+        if re.match(r"^(?:第[一二三四五六七八九十]+批|一、|二、|三、|四、|五、|六、|\d{4}年$|共\d+[处项件])", name):
             return
 
         raw_desc = get_raw("desc")
         desc = clean_wiki(raw_desc)
         # Skip Sichuan historical entries that now belong to Chongqing
-        if prov == "四川省" and ("现属重庆" in desc or "重庆市" in clean_wiki(get_raw("loc"))):
+        if prov == "四川省" and (
+            "现属重庆" in desc
+            or "重庆市" in clean_wiki(get_raw("loc"))
+            or "万县市" in clean_wiki(get_raw("loc"))
+        ):
             return
 
         code = clean_wiki(get_raw("code"))
@@ -439,6 +515,12 @@ def parse_wiki_page(
         area = clean_wiki(get_raw("area"))
         loc_raw = clean_wiki(get_raw("loc"))
         batch_cell = clean_wiki(get_raw("batch"))
+
+        # Track parent location for sub-item rows that omit code & loc (e.g. Shaanxi sub-rows)
+        if loc_raw:
+            last_parent_loc = loc_raw
+        elif not code and not area and last_parent_loc:
+            loc_raw = last_parent_loc
 
         # Infer batch number (priority: batch cell -> code prefix -> section header -> page default)
         bnum = (
@@ -449,16 +531,19 @@ def parse_wiki_page(
             or default_batch
         )
 
-        # Build clean location
-        loc_parts = []
-        if default_city and default_city not in area and default_city not in loc_raw:
+        # Build clean location (ALWAYS include cur_city/cur_county when not already present in loc_raw/area!)
+        loc_parts: list[str] = []
+        existing_text = f"{area} {loc_raw}"
+        if default_city and default_city not in existing_text:
             loc_parts.append(default_city)
-        if area and area not in loc_raw:
+        if cur_city and cur_city != default_city and cur_city not in existing_text and cur_city not in loc_parts:
+            loc_parts.append(cur_city)
+        if cur_county and cur_county not in existing_text and cur_county not in loc_parts:
+            loc_parts.append(cur_county)
+        if area and area not in loc_raw and area not in loc_parts:
             loc_parts.append(area)
         if loc_raw:
             loc_parts.append(loc_raw)
-        elif cur_city and cur_city not in loc_parts:
-            loc_parts.append(cur_city)
         loc_str = " · ".join(p for p in loc_parts if p and p != prov)
 
         cat = normalize_category(cat_raw or cur_cat)
@@ -489,8 +574,7 @@ def parse_wiki_page(
         if hm and not in_table:
             lvl = len(hm.group(1))
             htxt = clean_wiki(hm.group(2))
-            if any(k in htxt for k in ("参见", "参考", "外部链接", "注释", "图集", "统计", "撤销")):
-                # Stop/reset category when hitting footer sections
+            if any(k in htxt for k in ("参见", "参考", "外部链接", "注释", "附注", "图集", "统计", "撤销")):
                 if any(k in htxt for k in ("参见", "参考", "外部链接")):
                     break
                 continue
@@ -499,12 +583,20 @@ def parse_wiki_page(
                 cur_batch = bn
             if any(k in htxt for k in ("古遗址", "古墓葬", "古建筑", "石窟", "石刻", "近现代", "革命")):
                 cur_cat = normalize_category(htxt)
-            # Detect city/county section headers in bullet-list pages (e.g. ===合肥市=== / ====蜀山区====)
-            if lvl == 3 and re.search(r"(?:市|自治州|地区|盟|林区|新区|跨市)$", htxt) and len(htxt) <= 14:
-                cur_city = htxt
-                cur_county = ""
-            elif lvl == 4 and re.search(r"(?:区|县|市|旗|特区)$", htxt) and len(htxt) <= 12:
-                cur_county = htxt
+            # Strip trailing parenthetical counts like "东城区（共119处）" or "黄浦区（53处）"
+            htxt_base = re.sub(r"[（(][^）)]*[）)]\s*$", "", htxt).strip()
+            htxt_base = re.sub(r"^原", "", htxt_base).strip()
+            # Detect district/city/county section headers in both table-grouped & bullet-list pages
+            if is_municipality:
+                if lvl in (2, 3, 4) and re.search(r"(?:区|县|新区)$", htxt_base) and 2 <= len(htxt_base) <= 12:
+                    cur_city = htxt_base
+                    cur_county = ""
+            else:
+                if lvl == 3 and re.search(r"(?:市|自治州|地区|盟|林区|新区|跨市)$", htxt_base) and 2 <= len(htxt_base) <= 14:
+                    cur_city = htxt_base
+                    cur_county = ""
+                elif lvl == 4 and re.search(r"(?:区|县|市|旗|特区)$", htxt_base) and 2 <= len(htxt_base) <= 12:
+                    cur_county = htxt_base
             continue
 
         if s.startswith("{|"):
@@ -513,6 +605,7 @@ def parse_wiki_page(
             col_map = {}
             row_buf = []
             rowspan_carry.clear()
+            last_parent_loc = ""
             continue
 
         if in_table:
@@ -521,6 +614,8 @@ def parse_wiki_page(
                 in_table = False
                 headers = []
                 col_map = {}
+                rowspan_carry.clear()
+                last_parent_loc = ""
                 continue
             if s.startswith("|-"):
                 flush_row()
@@ -531,13 +626,13 @@ def parse_wiki_page(
 
         # Bullet list item outside table (for Jilin, Anhui, Zhejiang, Jiangxi, Hunan, Henan, Hubei, Hebei, Liaoning, Inner Mongolia, Shaanxi)
         if s.startswith("*") and not s.startswith("**") and ("[[" in s or re.search(r"[（(]\s*\d", s)):
-            # Skip summary/overview bullets like "*第一批：1956年..."
+            # Skip summary/overview/editorial bullets like "*第一批：1956年..." or "*已成为全国重点...不必删除"
             clean_s = clean_wiki(s.lstrip("*").strip())
-            if re.match(r"^(?:第[一二三四五六七八九十]+批|19\d\d年|20\d\d年|共\d+|注|说明)", clean_s):
+            if re.match(r"^(?:老?第[一二三四五六七八九十]+批|调整后第|重新确定第|19\d\d年|20\d\d年|共\d+|注|说明)", clean_s):
                 continue
-            if len(clean_s) < 2 or "公布" in clean_s[:18] or "合计" in clean_s[:10]:
+            if len(clean_s) < 2 or "公布" in clean_s[:18] or "合计" in clean_s[:10] or "不必删除" in clean_s:
                 continue
-            if "文物保护单位" in clean_s and re.match(r"^第?[一二三四五六七八九十]+批", clean_s):
+            if "文物保护单位" in clean_s and re.match(r"^老?第?[一二三四五六七八九十]+批", clean_s):
                 continue
 
             # Extract batch code in trailing parens: "教弩台旧址（1-63）" or "伪满建国忠灵庙旧址（4）"
@@ -581,9 +676,233 @@ def parse_wiki_page(
 # Region & Coordinate Mapper
 # ============================================================
 
+ETHNIC_RE = re.compile(
+    r"(?:回族|满族|蒙古族|蒙古|藏族|苗族|彝族|壮族|布依族|朝鲜族|侗族|瑶族|白族|土家族|"
+    r"哈尼族|哈萨克族|哈萨克|傣族|黎族|傈僳族|佤族|畲族|拉祜族|水族|东乡族|纳西族|景颇族|"
+    r"柯尔克孜族|土族|达斡尔族|仫佬族|羌族|布朗族|撒拉族|毛南族|仡佬族|锡伯族|阿昌族|普米族|"
+    r"塔吉克族|塔吉克|怒族|乌孜别克族|俄罗斯族|鄂温克族|鄂温克|德昂族|保安族|裕固族|京族|"
+    r"塔塔尔族|独龙族|鄂伦春族|鄂伦春|赫哲族|门巴族|珞巴族|基诺族|各族)+自治"
+)
+
+# Historical, merged, renamed, abbreviated, and wiki-typo county/district names per province
+HISTORICAL_ALIASES: dict[str, dict[str, str]] = {
+    "110000": {
+        "宣武区": "cn:110102", "宣武": "cn:110102",
+        "崇文区": "cn:110101", "崇文": "cn:110101",
+        "通县": "cn:110112", "房山县": "cn:110111", "顺义县": "cn:110113",
+        "昌平县": "cn:110114", "大兴县": "cn:110115", "怀柔县": "cn:110116",
+        "平谷县": "cn:110117", "密云县": "cn:110118", "延庆县": "cn:110119",
+    },
+    "120000": {
+        "塘沽区": "cn:120116", "汉沽区": "cn:120116", "大港区": "cn:120116",
+        "静海县": "cn:120118", "宁河县": "cn:120117", "蓟县": "cn:120119",
+        "武清县": "cn:120114", "宝坻县": "cn:120115",
+    },
+    "150000": {
+        "科右前旗": "cn:152200", "科右中旗": "cn:152200",
+        "科左后旗": "cn:150500", "科左中旗": "cn:150500",
+        "察右前旗": "cn:150900", "察右中旗": "cn:150900", "察右后旗": "cn:150900",
+        "达茂旗": "cn:150200", "鄂温克自治旗": "cn:150700", "土左旗": "cn:150100",
+        "土右旗": "cn:150200", "乌拉特前旗": "cn:150800", "乌拉特中旗": "cn:150800",
+        "乌拉特后旗": "cn:150800", "阿左旗": "cn:152900", "阿右旗": "cn:152900",
+    },
+    "210000": {
+        "东沟县": "cn:210600", "喀左县": "cn:211300", "喀左": "cn:211300",
+        "新金县": "cn:210200", "盖县": "cn:210800", "锦县": "cn:210700",
+        "锦西县": "cn:211400", "复县": "cn:210200", "海城县": "cn:210300",
+        "辽阳县": "cn:211000", "兴城县": "cn:211400",
+    },
+    "310000": {
+        "闸北区": "cn:310106", "闸北": "cn:310106",
+        "卢湾区": "cn:310101", "卢湾": "cn:310101",
+        "南市区": "cn:310101",
+        "南汇区": "cn:310115", "南汇县": "cn:310115", "川沙县": "cn:310115",
+        "上海县": "cn:310112", "吴淞区": "cn:310113",
+        "宝山县": "cn:310113", "嘉定县": "cn:310114", "金山县": "cn:310116",
+        "松江县": "cn:310117", "青浦县": "cn:310118", "奉贤县": "cn:310120",
+        "崇明县": "cn:310151",
+    },
+    "330000": {
+        "鄞县": "cn:330200", "嵊县": "cn:330600", "衢县": "cn:330800",
+        "萧山县": "cn:330100", "余杭县": "cn:330100", "富阳县": "cn:330100",
+        "临安县": "cn:330100", "吴兴县": "cn:330500", "嘉兴县": "cn:330400",
+        "黄岩县": "cn:331000", "温岭县": "cn:331000", "丽水县": "cn:331100",
+        "定海县": "cn:330900", "普陀县": "cn:330900",
+        "嘉业堂藏书楼": "cn:330500", "苏浙军区": "cn:330500",
+    },
+    "350000": {
+        "平潭综合实验区": "cn:350100", "平潭县": "cn:350100", "平潭": "cn:350100",
+        "闽侯县": "cn:350100", "晋江县": "cn:350500", "龙溪县": "cn:350600",
+        "崇安县": "cn:350700", "建阳县": "cn:350700", "龙岩县": "cn:350800",
+        "宁德县": "cn:350900", "福安县": "cn:350900", "福鼎县": "cn:350900",
+        "溪南兵工厂": "cn:350800", "金砂中心小学": "cn:350800",
+    },
+    "360000": {
+        "波阳县": "cn:361100", "星子县": "cn:360400",
+        "庾亮南路": "cn:360400", "塔岭南路": "cn:360400", "生命活水医院": "cn:360400", "儒励女中": "cn:360400",
+        "重桂路": "cn:360100", "罗家塘": "cn:360100", "八一广场": "cn:360100",
+        "难禅阁": "cn:360100", "松柏巷": "cn:360100",
+    },
+    "410000": {
+        "巩县": "cn:410100", "密县": "cn:410100", "新密": "cn:410100",
+        "陕县": "cn:411200", "林县": "cn:410500", "临汝县": "cn:410400", "临汝": "cn:410400",
+        "禹县": "cn:411000", "襄县": "cn:411000", "汲县": "cn:410700",
+        "邓县": "cn:411300", "孟县": "cn:410800", "偃师": "cn:410300",
+        "孟津": "cn:410300", "淮阳": "cn:411600", "辉县": "cn:410700",
+        "沁阳县": "cn:410800", "博爱县": "cn:410800", "济源县": "cn:419001",
+        "东王封靳氏": "cn:410800", "河南省人民委员会": "cn:410100",
+    },
+    "430000": {
+        "花坦县": "cn:433100", "大庸县": "cn:430800", "大庸市": "cn:430800",
+        "零陵县": "cn:431100", "郴县": "cn:431000", "黔阳县": "cn:431200",
+    },
+    "450000": {
+        "贺县": "cn:451100", "横县": "cn:450100", "武宜县": "cn:451300",
+        "钦临县": "cn:450700", "三江洞族自治县": "cn:450200", "邕宁县": "cn:450100",
+        "宜山县": "cn:451200", "桂平县": "cn:450800", "贵县": "cn:450800",
+        "百色县": "cn:451000", "崇左县": "cn:451400", "来宾县": "cn:451300",
+    },
+    "460000": {
+        "洋浦经济开发区": "cn:460400", "洋浦": "cn:460400", "儋县": "cn:460400",
+        "琼山县": "cn:460100", "崖县": "cn:460200",
+    },
+    "500000": {
+        "双桥区": "cn:500111", "万盛区": "cn:500110", "万盛经开区": "cn:500110", "万盛": "cn:500110",
+        "北部新区": "cn:500112", "壁山县": "cn:500120", "璧山县": "cn:500120",
+        "开县": "cn:500154", "万县市": "cn:500101", "万县": "cn:500101",
+        "石砫县": "cn:500240", "石柱县": "cn:500240",
+        "秀山县": "cn:500241", "酉阳县": "cn:500242", "彭水县": "cn:500243",
+        "市中区": "cn:500103", "红岩村": "cn:500103", "曾家岩": "cn:500103",
+        "桂园": "cn:500103", "南方局": "cn:500103", "解放碑": "cn:500103",
+        "磁器口": "cn:500106", "覃家岗": "cn:500106",
+        "巴县": "cn:500113", "江北县": "cn:500112", "江津县": "cn:500116", "江津市": "cn:500116",
+        "合川县": "cn:500117", "合川市": "cn:500117", "永川县": "cn:500118", "永川市": "cn:500118",
+        "南川县": "cn:500119", "南川市": "cn:500119", "綦江县": "cn:500110",
+        "潼南县": "cn:500152", "铜梁县": "cn:500151", "大足县": "cn:500111",
+        "荣昌县": "cn:500153", "梁平县": "cn:500155", "武隆县": "cn:500156",
+        "黔江县": "cn:500114", "长寿县": "cn:500115", "涪陵县": "cn:500102", "涪陵市": "cn:500102",
+    },
+    "510000": {
+        "彭县": "cn:510100", "灌县": "cn:510100", "郫县": "cn:510100",
+        "温江县": "cn:510100", "双流县": "cn:510100", "新都县": "cn:510100",
+        "峨眉县": "cn:511100", "峨嵋县": "cn:511100",
+        "彰明县": "cn:510700", "安县": "cn:510700", "江油县": "cn:510700",
+        "达县": "cn:511700", "大山铺": "cn:510300",
+        "李劼人旧居": "cn:510100", "水井街": "cn:510100", "五粮液": "cn:511500",
+        "宜宾县": "cn:511500", "眉山县": "cn:511400", "资阳县": "cn:512000",
+    },
+    "520000": {
+        "盘县": "cn:520200", "贵安新区": "cn:520100", "威宁鼻族": "cn:520500",
+        "毕节县": "cn:520500", "铜仁县": "cn:520600", "兴义县": "cn:522300",
+        "遵义县": "cn:520300", "安顺县": "cn:520400", "凯里县": "cn:522600",
+    },
+    "610000": {
+        "鄠县": "cn:610100", "鄠邑": "cn:610100", "盩厔": "cn:610100", "周至": "cn:610100",
+        "长安县": "cn:610100", "临潼县": "cn:610100",
+        "郿县": "cn:610300", "眉县": "cn:610300", "汧阳": "cn:610300", "宝鸡县": "cn:610300",
+        "邠县": "cn:610400", "彬县": "cn:610400", "醴泉": "cn:610400", "栒邑": "cn:610400",
+        "杨凌": "cn:610400", "兴平县": "cn:610400",
+        "耀县": "cn:610200",
+        "郃阳": "cn:610500", "华县": "cn:610500", "朝邑": "cn:610500", "华阴县": "cn:610500",
+        "韩城县": "cn:610500", "渭南县": "cn:610500",
+        "鄜县": "cn:610600", "保安县": "cn:610600", "保安段": "cn:610600", "吴旗": "cn:610600", "延安县": "cn:610600",
+        "沔县": "cn:610700", "褒城": "cn:610700", "南郑县": "cn:610700", "褒斜栈道": "cn:610700", "子午道南段": "cn:610700",
+        "葭县": "cn:610800", "榆林县": "cn:610800", "神木县": "cn:610800",
+        "洵阳": "cn:610900", "安康县": "cn:610900",
+        "商雒": "cn:611000", "雒南": "cn:611000", "商县": "cn:611000",
+    },
+    "630000": {
+        "大柴旦": "cn:632800", "冷湖": "cn:632800", "茫崖": "cn:632800",
+        "河南县": "cn:632300", "尕日塘": "cn:632600",
+    },
+    "650000": {
+        "和布克塞尔": "cn:654200",
+    },
+}
+
+
+def _decode_topo_polygons(city_topo: dict) -> dict[str, list[tuple[str, tuple[float, float, float, float], list[list[tuple[float, float]]]]]]:
+    """Decode china-cities.topo.json into per-province polygon rings for fast point-in-polygon fallback."""
+    scale_x, scale_y = city_topo["transform"]["scale"]
+    trans_x, trans_y = city_topo["transform"]["translate"]
+
+    decoded_arcs: list[list[tuple[float, float]]] = []
+    for arc in city_topo["arcs"]:
+        x = 0.0
+        y = 0.0
+        pts: list[tuple[float, float]] = []
+        for dx, dy in arc:
+            x += dx
+            y += dy
+            pts.append((x * scale_x + trans_x, y * scale_y + trans_y))
+        decoded_arcs.append(pts)
+
+    def build_ring(arc_indices: list[int]) -> list[tuple[float, float]]:
+        ring: list[tuple[float, float]] = []
+        for idx in arc_indices:
+            pts = decoded_arcs[idx] if idx >= 0 else list(reversed(decoded_arcs[~idx]))
+            if ring and pts and ring[-1] == pts[0]:
+                ring.extend(pts[1:])
+            else:
+                ring.extend(pts)
+        return ring
+
+    polys_by_prov: dict[str, list[tuple[str, tuple[float, float, float, float], list[list[tuple[float, float]]]]]] = {}
+    for g in city_topo["objects"]["cities"]["geometries"]:
+        p = g["properties"]
+        pcode = p.get("parentCode")
+        rid = p["id"]
+        if not pcode:
+            continue
+        gtype = g.get("type")
+        arcs = g.get("arcs") or []
+        outer_rings: list[list[tuple[float, float]]] = []
+        if gtype == "Polygon" and arcs:
+            outer_rings.append(build_ring(arcs[0]))
+        elif gtype == "MultiPolygon":
+            for poly in arcs:
+                if poly:
+                    outer_rings.append(build_ring(poly[0]))
+        if not outer_rings:
+            continue
+        all_xs = [pt[0] for r in outer_rings for pt in r]
+        all_ys = [pt[1] for r in outer_rings for pt in r]
+        bbox = (min(all_xs), min(all_ys), max(all_xs), max(all_ys))
+        polys_by_prov.setdefault(pcode, []).append((rid, bbox, outer_rings))
+    return polys_by_prov
+
+
+def _point_in_ring(x: float, y: float, ring: list[tuple[float, float]]) -> bool:
+    inside = False
+    n = len(ring)
+    if n < 3:
+        return False
+    x1, y1 = ring[-1]
+    for x2, y2 in ring:
+        if ((y1 > y) != (y2 > y)) and (x < (x2 - x1) * (y - y1) / ((y2 - y1) or 1e-12) + x1):
+            inside = not inside
+        x1, y1 = x2, y2
+    return inside
+
+
+def _lookup_pip(pcode: str, lat: float, lng: float, polys_by_prov: dict) -> str | None:
+    """Test WGS-84 point (converted to GCJ-02 and also raw) against decoded city polygons."""
+    candidates = polys_by_prov.get(pcode, [])
+    if not candidates:
+        return None
+    glng, glat = wgs84_to_gcj02(lng, lat)
+    for tx, ty in ((glng, glat), (lng, lat)):
+        for rid, (minx, miny, maxx, maxy), rings in candidates:
+            if not (minx <= tx <= maxx and miny <= ty <= maxy):
+                continue
+            for ring in rings:
+                if _point_in_ring(tx, ty, ring):
+                    return rid
+    return None
+
 
 def build_geo_index():
-    """Load China city/district polygons, county->city mapping, and cached WGS-84 coordinates."""
+    """Load China city/district polygons, county->city mapping, Guobao cross-refs, wiki extracts, and cached WGS-84 coords."""
     city_topo = json.loads((MAP_DIR / "china-cities.topo.json").read_text(encoding="utf-8"))
     prov_topo = json.loads((MAP_DIR / "china-provinces.topo.json").read_text(encoding="utf-8"))
     cn_areas = json.loads((CACHE_DIR / "cn_areas.json").read_text(encoding="utf-8"))
@@ -593,12 +912,14 @@ def build_geo_index():
         raw_c = json.loads(cc_path.read_text(encoding="utf-8"))
         coord_cache = {k: tuple(v) for k, v in raw_c.get("wiki_zh", {}).items() if v is not None}
 
-    # Build centroids (normalized GCJ-02 -> WGS-84)
+    # Build centroids (normalized GCJ-02 -> WGS-84) and regionId -> display name
     centroids: dict[str, tuple[float, float]] = {}
+    rid_to_name: dict[str, str] = {}
     cities_by_prov: dict[str, list[dict]] = {}
     for g in city_topo["objects"]["cities"]["geometries"]:
         p = g["properties"]
         rid = p["id"]
+        rid_to_name[rid] = p["name"]
         c = p.get("center")
         if isinstance(c, list) and len(c) == 2:
             lng, lat = gcj02_to_wgs84(float(c[0]), float(c[1]))
@@ -610,16 +931,29 @@ def build_geo_index():
     for g in prov_topo["objects"]["provinces"]["geometries"]:
         p = g["properties"]
         rid = p["id"]
+        rid_to_name[rid] = p["name"]
         c = p.get("center")
         if isinstance(c, list) and len(c) == 2:
             lng, lat = gcj02_to_wgs84(float(c[0]), float(c[1]))
             centroids[rid] = (round(lat, 5), round(lng, 5))
 
     # Build county name -> city regionId lookup per province
-    # Note: municipalities (11,12,31,50) map directly to district cn:<code>; provinces map to prefecture cn:<cityCode>00
     municipality_prefixes = {"11", "12", "31", "50"}
     valid_city_ids = set(centroids.keys())
     county_to_rid: dict[str, dict[str, str]] = {}  # provAdcode -> {areaName -> regionId}
+
+    # Index autonomous prefecture short forms (e.g. "凉山彝族自治州" -> "凉山州")
+    for pcode, clist in cities_by_prov.items():
+        m = county_to_rid.setdefault(pcode, {})
+        for c in clist:
+            cname = c["name"]
+            rid = c["id"]
+            stripped = ETHNIC_RE.sub("", cname)
+            if stripped != cname and len(stripped) >= 3:
+                m.setdefault(stripped, rid)
+                if stripped.endswith("州") and len(stripped) >= 3:
+                    m.setdefault(stripped[:-1], rid)
+
     for area in cn_areas:
         p2 = area["provinceCode"]
         pcode = p2 + "0000"
@@ -629,17 +963,110 @@ def build_geo_index():
         else:
             rid = f"cn:{area['cityCode']}00"
             if rid not in valid_city_ids:
-                # County-level direct-administered city (省直辖县级市 e.g. 济源/仙桃/石河子/海南县)
                 alt = f"cn:{area['code']}"
                 rid = alt if alt in valid_city_ids else f"cn:{pcode}"
         if rid in valid_city_ids:
             m = county_to_rid.setdefault(pcode, {})
             m[name] = rid
+            # Generic autonomous-county / banner ethnic-name stripping:
+            # e.g. "彭水苗族土家族自治县" -> "彭水县", "彭水"
+            stripped = ETHNIC_RE.sub("", name)
+            if stripped != name and len(stripped) >= 3:
+                m.setdefault(stripped, rid)
+                if stripped[-1] in ("县", "旗", "区", "市") and len(stripped) >= 3:
+                    m.setdefault(stripped[:-1], rid)
             # Also index shortened stem (e.g. "桂平" -> "桂平市") if len >= 3
             if len(name) >= 3 and name[-1] in ("县", "区", "市", "旗"):
                 m.setdefault(name[:-1], rid)
 
-    return centroids, cities_by_prov, county_to_rid, coord_cache
+    # Merge explicit historical/renamed/variant county & district aliases
+    for pcode, aliases in HISTORICAL_ALIASES.items():
+        m = county_to_rid.setdefault(pcode, {})
+        for k, rid in aliases.items():
+            if rid in valid_city_ids:
+                m[k] = rid
+
+    # Load Guobao cross-reference (prov, norm_name) -> (leaf_rids, lat, lng, prec)
+    guobao_ref: dict[tuple[str, str], tuple[list[str], float | None, float | None, str | None]] = {}
+    gb_path = DATA_DIR / "guobao.json"
+    if gb_path.exists():
+        for gb in json.loads(gb_path.read_text(encoding="utf-8")):
+            gprov = gb.get("group1", "")
+            gname = re.sub(r"[\s·•、，,（）()【】\[\]“”\"'《》]", "", gb.get("name", ""))
+            grids = [r for r in (gb.get("regionIds") or []) if not r.endswith("0000")]
+            if gprov and gname and grids:
+                guobao_ref[(gprov, gname)] = (grids, gb.get("lat"), gb.get("lng"), gb.get("coordPrecision"))
+
+    # Load cached zh.wiki intro extracts for secondary location inference
+    wiki_extracts: dict[str, str] = {}
+    we_path = CACHE_DIR / "wiki_extracts_zh_v1.json"
+    if we_path.exists():
+        raw_we = json.loads(we_path.read_text(encoding="utf-8"))
+        wiki_extracts = raw_we.get("extracts", raw_we) if isinstance(raw_we, dict) else {}
+
+    polys_by_prov = _decode_topo_polygons(city_topo)
+    return centroids, rid_to_name, cities_by_prov, county_to_rid, coord_cache, guobao_ref, wiki_extracts, polys_by_prov
+
+
+def _match_rids_in_text(
+    text: str,
+    pcode: str,
+    cities_by_prov: dict[str, list[dict]],
+    county_to_rid: dict[str, dict[str, str]],
+    allow_multi: bool = True,
+) -> tuple[list[str], str]:
+    """Match leaf city/district regionIds in a location string."""
+    if not text:
+        return [], ""
+    rids: list[str] = []
+    matched_county = ""
+
+    # 1. Exact full city/district names (safe for multi-district strings like "东城区、西城区")
+    for c in cities_by_prov.get(pcode, []):
+        cname = c["name"]
+        if cname in text and c["id"] not in rids:
+            rids.append(c["id"])
+            if not allow_multi:
+                break
+
+    # 2. Check explicit historical & full county/district names (len >= 3 or ending in 区/县/市/旗/州/盟)
+    cmap = county_to_rid.get(pcode, {})
+    sorted_keys = sorted(cmap.keys(), key=len, reverse=True)
+    if not rids:
+        for aname in sorted_keys:
+            if len(aname) >= 2 and (aname[-1] in ("区", "县", "市", "旗", "州", "盟") or aname in HISTORICAL_ALIASES.get(pcode, {})):
+                if aname in text:
+                    rid = cmap[aname]
+                    if rid not in rids:
+                        rids.append(rid)
+                    if not matched_county:
+                        matched_county = aname
+                    if not allow_multi:
+                        break
+    else:
+        for aname in sorted_keys:
+            if len(aname) >= 3 and aname[-1] in ("区", "县", "市", "旗") and aname in text:
+                matched_county = aname
+                break
+
+    # 3. Stem fallback for city/district names (e.g. "海淀" -> "海淀区", "咸阳" -> "咸阳市")
+    if not rids:
+        for c in cities_by_prov.get(pcode, []):
+            cname = c["name"]
+            stem = re.sub(r"(?:市|区|县|地区|自治州|盟)$", "", cname)
+            if len(stem) >= 2 and stem in text:
+                rids.append(c["id"])
+                break
+
+    # 4. Shortened county stem fallback (e.g. "桂平" -> "桂平市")
+    if not rids:
+        for aname in sorted_keys:
+            if len(aname) >= 2 and aname in text:
+                rids.append(cmap[aname])
+                matched_county = aname
+                break
+
+    return rids, matched_county
 
 
 def resolve_region_and_coord(
@@ -652,49 +1079,43 @@ def resolve_region_and_coord(
     cities_by_prov: dict[str, list[dict]],
     county_to_rid: dict[str, dict[str, str]],
     coord_cache: dict[str, tuple[float, float]],
+    guobao_ref: dict,
+    wiki_extracts: dict[str, str],
+    polys_by_prov: dict,
 ):
     pcode = PROV_ADCODE[prov]
     prov_rid = f"cn:{pcode}"
-    text = f"{loc} {name}"
 
-    # 1. Match leaf city/district regionId
-    rid = None
-    # First check direct city/district names in this province
-    for c in cities_by_prov.get(pcode, []):
-        cname = c["name"]
-        if cname in text:
-            rid = c["id"]
-            break
-    if not rid:
-        for c in cities_by_prov.get(pcode, []):
-            cname = c["name"]
-            stem = re.sub(r"(?:市|区|县|地区|自治州|盟)$", "", cname)
-            if len(stem) >= 2 and stem in text:
-                rid = c["id"]
-                break
-    # Next check county/district dictionary from cn_areas
-    matched_county = ""
-    if not rid:
-        cmap = county_to_rid.get(pcode, {})
-        # Try longest matches first
-        for aname in sorted(cmap.keys(), key=len, reverse=True):
-            if len(aname) >= 2 and aname in text:
-                rid = cmap[aname]
-                matched_county = aname
-                break
-    else:
-        # Still detect county name for finer county-level coordinate fallback
-        cmap = county_to_rid.get(pcode, {})
-        for aname in sorted(cmap.keys(), key=len, reverse=True):
-            if len(aname) >= 3 and aname[-1] in ("区", "县", "市", "旗") and aname in loc:
-                matched_county = aname
-                break
+    # 1a. Match in explicit location first (supports multi-district e.g. "东城区、西城区")
+    rids, matched_county = _match_rids_in_text(loc, pcode, cities_by_prov, county_to_rid, allow_multi=True)
+    # 1b. If still unmapped, check item name (single match only)
+    if not rids:
+        rids, matched_county = _match_rids_in_text(name, pcode, cities_by_prov, county_to_rid, allow_multi=False)
 
-    final_rid = rid or prov_rid
+    # 1c. Cross-reference Guobao list (same province + normalized name)
+    gb_pt = None
+    norm_name = re.sub(r"[\s·•、，,（）()【】\[\]“”\"'《》]", "", name)
+    gb_hit = guobao_ref.get((prov, norm_name))
+    if gb_hit:
+        gb_rids, gb_lat, gb_lng, gb_prec = gb_hit
+        if not rids and gb_rids:
+            rids = list(gb_rids)
+        if gb_lat is not None and gb_lng is not None and gb_prec == "exact":
+            gb_pt = (gb_lat, gb_lng)
+
+    # 1d. Check cached Wikipedia intro extract ("位于北京市东城区...")
+    if not rids:
+        for cand in (wiki_title, name):
+            ext = wiki_extracts.get(cand or "")
+            if ext:
+                lead = cc.convert(ext[:180])
+                rids, matched_county = _match_rids_in_text(lead, pcode, cities_by_prov, county_to_rid, allow_multi=False)
+                if rids:
+                    break
 
     # 2. Resolve WGS-84 coordinate with strict province proximity check
     max_km = 950.0 if pcode[:2] in ("65", "54", "63", "15", "62", "23", "51") else 420.0
-    anchor = centroids.get(final_rid) or centroids.get(prov_rid)
+    anchor = centroids.get(rids[0]) if rids else centroids.get(prov_rid)
 
     def valid_pt(pt):
         if not pt:
@@ -706,26 +1127,50 @@ def resolve_region_and_coord(
             return False
         return True
 
+    exact_pt = None
     if valid_pt(inline_coord):
-        return [final_rid], inline_coord[0], inline_coord[1], "exact"
+        exact_pt = inline_coord
+    elif valid_pt(gb_pt):
+        exact_pt = gb_pt
+    else:
+        for cand_title in (wiki_title, name):
+            if cand_title and cand_title in coord_cache and valid_pt(coord_cache[cand_title]):
+                exact_pt = coord_cache[cand_title]
+                break
 
-    for cand_title in (wiki_title, name):
-        if cand_title and cand_title in coord_cache and valid_pt(coord_cache[cand_title]):
-            pt = coord_cache[cand_title]
-            return [final_rid], pt[0], pt[1], "exact"
+    # 1e. Point-in-polygon fallback when exact coordinate exists but regionId is still province-level
+    if not rids and exact_pt:
+        pip_rid = _lookup_pip(pcode, exact_pt[0], exact_pt[1], polys_by_prov)
+        if pip_rid:
+            rids = [pip_rid]
+
+    final_rids = rids or [prov_rid]
+    anchor = centroids.get(final_rids[0]) or centroids.get(prov_rid)
+
+    if exact_pt:
+        return final_rids, exact_pt[0], exact_pt[1], "exact"
 
     if matched_county and matched_county in coord_cache and valid_pt(coord_cache[matched_county]):
         pt = coord_cache[matched_county]
-        return [final_rid], pt[0], pt[1], "region"
+        return final_rids, pt[0], pt[1], "region"
 
     if anchor:
-        return [final_rid], anchor[0], anchor[1], "region"
-    return [final_rid], None, None, None
+        return final_rids, anchor[0], anchor[1], "region"
+    return final_rids, None, None, None
 
 
 def main():
     sub_manifest = json.loads((RAW_DIR / "sub_manifest.json").read_text(encoding="utf-8"))
-    centroids, cities_by_prov, county_to_rid, coord_cache = build_geo_index()
+    (
+        centroids,
+        rid_to_name,
+        cities_by_prov,
+        county_to_rid,
+        coord_cache,
+        guobao_ref,
+        wiki_extracts,
+        polys_by_prov,
+    ) = build_geo_index()
 
     all_output = []
     prov_counts = {}
@@ -785,7 +1230,7 @@ def main():
                 by_key[norm_name] = r
             else:
                 cur = by_key[norm_name]
-                # Merge richer metadata without losing earliest valid batch
+                # Merge richer metadata without losing earliest valid batch or richer location
                 if r["priority"] > cur["priority"]:
                     best_batch = cur["batch_num"] if (0 < cur["batch_num"] < (r["batch_num"] or 99)) else (r["batch_num"] or cur["batch_num"])
                     r["_seq"] = cur["_seq"]
@@ -815,7 +1260,6 @@ def main():
         for idx, r in enumerate(deduped, 1):
             bnum = r["batch_num"]
             batch_label = NUM_TO_BATCH.get(bnum, "其他批次")
-            loc_display = f"{prov} · {r['loc']}" if r["loc"] and not r["loc"].startswith(prov) else (r["loc"] or prov)
             rids, lat, lng, prec = resolve_region_and_coord(
                 prov,
                 r["loc"],
@@ -826,7 +1270,21 @@ def main():
                 cities_by_prov,
                 county_to_rid,
                 coord_cache,
+                guobao_ref,
+                wiki_extracts,
+                polys_by_prov,
             )
+
+            # Build clean location display; if raw loc was empty but we inferred a leaf district/city, show it!
+            raw_loc = r["loc"].strip()
+            if raw_loc.startswith(prov):
+                raw_loc = raw_loc[len(prov):].lstrip(" ·•、，,")
+            if raw_loc:
+                loc_display = f"{prov} · {raw_loc}"
+            elif rids and not rids[0].endswith("0000") and rids[0] in rid_to_name:
+                loc_display = f"{prov} · {rid_to_name[rids[0]]}"
+            else:
+                loc_display = prov
 
             item = {
                 "id": f"sb:{pcode[:2]}-{idx:04d}",
@@ -853,13 +1311,16 @@ def main():
     out_path = DATA_DIR / "shengbao.json"
     out_path.write_text(json.dumps(all_output, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     size_kb = out_path.stat().st_size / 1024
+    leaf_total = sum(1 for x in all_output if x["regionIds"] and not x["regionIds"][0].endswith("0000"))
     print(f"\nBuilt {out_path.name}: {len(all_output)} total items across {len(prov_counts)} provinces ({size_kb:.1f} KB)")
+    print(f"Leaf city/district coverage: {leaf_total}/{len(all_output)} ({100.0*leaf_total/len(all_output):.2f}%)")
     for pcode, prov in PROVINCE_ORDER:
         cnt = prov_counts.get(prov, 0)
         b_items = [x for x in all_output if x["group1"] == prov]
         batched = sum(1 for x in b_items if x["group3"] != "其他批次")
         exact = sum(1 for x in b_items if x.get("coordPrecision") == "exact")
-        print(f"  {prov:10s}: {cnt:4d} items (batched={batched:4d}, exact_coord={exact:4d})")
+        leaf = sum(1 for x in b_items if x["regionIds"] and not x["regionIds"][0].endswith("0000"))
+        print(f"  {prov:10s}: {cnt:4d} items | leaf={leaf:4d}/{cnt:4d} ({100.0*leaf/max(1,cnt):5.1f}%) | batched={batched:4d} | exact={exact:4d}")
 
 
 if __name__ == "__main__":

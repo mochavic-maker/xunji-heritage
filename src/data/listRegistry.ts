@@ -39,7 +39,7 @@ export const HERITAGE_LISTS: HeritageListMeta[] = [
     name: '中国省级文物保护单位',
     shortName: '省保单位',
     subtitle: '全国 31 省、自治区、直辖市省级（市保/区保）文物保护单位名录，省内严格按公布批次先后排序',
-    totalCount: 26833,
+    totalCount: 26791,
     dataUrl: './data/shengbao.json',
     theme: 'teal',
     filterLabels: {
