@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { BookMarked, ExternalLink, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ExternalLink, Plus, Search, Trash2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { LIST_META_MAP } from '../data/listRegistry';
 import { formatWeiboDisplayTitle } from '../lib/weibo';
@@ -21,12 +21,15 @@ export const FeedTab: React.FC = () => {
     weiboLinks,
     itemsById,
     checkins,
+    dataReady,
     openItemDetail,
     deleteWeiboLink,
+    setWeiboBindOpen,
     setActiveTab,
     showToast,
   } = useApp();
 
+  const [query, setQuery] = useState('');
   const totalChecked = useMemo(() => Object.keys(checkins).length, [checkins]);
 
   // Group bound Weibo links by normalized URL so a single Weibo post linked to multiple items
@@ -62,6 +65,19 @@ export const FeedTab: React.FC = () => {
     return Array.from(byUrl.values()).sort((a, b) => b.latestAt - a.latestAt);
   }, [weiboLinks, itemsById]);
 
+  const filteredEntries = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return timelineEntries;
+    return timelineEntries.filter((entry) => {
+      if ((entry.note || '').toLowerCase().includes(q)) return true;
+      if (entry.url.toLowerCase().includes(q)) return true;
+      for (const item of entry.items) {
+        if (item._haystack.includes(q)) return true;
+      }
+      return false;
+    });
+  }, [timelineEntries, query]);
+
   const handleDeleteGroup = async (entry: GroupedWeiboEntry) => {
     const count = entry.records.length;
     if (
@@ -77,40 +93,89 @@ export const FeedTab: React.FC = () => {
   };
 
   return (
-    <section className="feed-section" aria-label="关联微博动态时间线">
-      <div className="feed-stats-strip">
-        <span>
-          动态 <strong>{timelineEntries.length}</strong>
-        </span>
-        <span>
-          已打卡 <strong>{totalChecked}</strong> 处
-        </span>
+    <section aria-label="寻迹动态流">
+      {timelineEntries.length > 0 && (
+        <div style={{ padding: '12px 14px 2px' }}>
+          <div className="search-bar-wrap">
+            <Search size={15} className="search-bar-icon" />
+            <input
+              id="feed-search-input"
+              type="search"
+              className="search-input"
+              placeholder="搜索微博备注、链接或关联文物…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                aria-label="清空搜索"
+                onClick={() => setQuery('')}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="feed-summary-bar">
+        <div className="feed-summary-pills">
+          <span className="feed-summary-pill">
+            动态 <strong>{timelineEntries.length}</strong>
+          </span>
+          <span className="feed-summary-pill">
+            已打卡 <strong>{totalChecked}</strong> 处
+          </span>
+        </div>
+        {query && <span>匹配 {filteredEntries.length} 条</span>}
       </div>
 
-      {timelineEntries.length === 0 ? (
+      {!dataReady ? (
         <div className="empty-state">
-          <div className="empty-seal" aria-hidden="true">
+          <p style={{ margin: 0 }}>正在读取本机动态…</p>
+        </div>
+      ) : timelineEntries.length === 0 ? (
+        <div className="empty-state">
+          <div className="empty-seal-art" aria-hidden="true">
             迹
           </div>
-          <h3>关联你的文博微博足迹</h3>
+          <h3>开始记录你的寻迹手账</h3>
           <p>
-            在任意名录词条详情中粘贴你的微博链接，即可自动点亮打卡，并按时间先后顺序汇聚展示在此处，随时一键跳回微博重温图文。
+            粘贴你的文博游记微博链接，绑定世界遗产、国保省保、禁止出境文物或日韩台朝越国宝，自动点亮打卡名录，所有数据安全存于本机。
           </p>
-          <div className="empty-actions">
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
             <button
-              id="feed-go-lists-btn"
+              id="empty-bind-weibo-btn"
               type="button"
               className="primary-cta"
+              onClick={() => setWeiboBindOpen(true)}
+            >
+              <Plus size={16} />
+              绑定第一条微博
+            </button>
+            <button
+              id="empty-browse-lists-btn"
+              type="button"
+              className="secondary-cta"
               onClick={() => setActiveTab('lists')}
             >
-              <BookMarked size={15} />
-              浏览九大名录
+              先逛九大名录
             </button>
           </div>
         </div>
+      ) : filteredEntries.length === 0 ? (
+        <div className="empty-state">
+          <h3>没有找到匹配的动态</h3>
+          <p>试试换个关键词，或者清空搜索查看全部微博动态。</p>
+          <button type="button" className="secondary-cta" onClick={() => setQuery('')}>
+            清空搜索
+          </button>
+        </div>
       ) : (
-        <div className="weibo-feed-list">
-          {timelineEntries.map((entry) => {
+        <div className="feed-list">
+          {filteredEntries.map((entry) => {
             const dateStr = new Date(entry.latestAt).toLocaleString('zh-CN', {
               year: 'numeric',
               month: '2-digit',
@@ -125,7 +190,7 @@ export const FeedTab: React.FC = () => {
                     <span className="weibo-feed-emblem">
                       <WeiboIcon size={18} />
                     </span>
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div className="weibo-feed-title">{formatWeiboDisplayTitle(entry)}</div>
                       <div className="weibo-feed-time">{dateStr}</div>
                     </div>

@@ -53,6 +53,8 @@ interface AppContextValue {
   clearPendingMapItem: () => void;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
+  weiboBindOpen: boolean;
+  setWeiboBindOpen: (open: boolean) => void;
   toastMessage: string | null;
   showToast: (msg: string) => void;
 }
@@ -73,6 +75,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [pendingMapItemId, setPendingMapItemId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [weiboBindOpen, setWeiboBindOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -221,6 +224,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     clearPendingMapItem,
     settingsOpen,
     setSettingsOpen,
+    weiboBindOpen,
+    setWeiboBindOpen,
     toastMessage,
     showToast,
   };

@@ -1,14 +1,15 @@
 import React from 'react';
-import { BookMarked, Compass, HardDrive, Map as MapIcon } from 'lucide-react';
+import { BookMarked, Compass, HardDrive, Map as MapIcon, Plus } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import { FeedTab } from './components/FeedTab';
 import { ItemDetailSheet } from './components/ItemDetailSheet';
 import { ListsTab } from './components/ListsTab';
 import { MapTab } from './components/MapTab';
 import { SettingsSheet } from './components/SettingsSheet';
+import { WeiboBindSheet } from './components/WeiboBindSheet';
 
 const AppShell: React.FC = () => {
-  const { activeTab, setActiveTab, setSettingsOpen, toastMessage } = useApp();
+  const { activeTab, setActiveTab, setSettingsOpen, setWeiboBindOpen, toastMessage } = useApp();
   const isMapTab = activeTab === 'map';
 
   return (
@@ -23,12 +24,21 @@ const AppShell: React.FC = () => {
               <div>
                 <h1 className="brand-title">寻迹</h1>
                 <div className="brand-sub">
-                  {activeTab === 'feed' ? '微博关联文博动态' : '九大文化遗产名录与足迹地图'}
+                  {activeTab === 'feed' ? '文博微博手账' : '九大文化遗产名录与足迹地图'}
                 </div>
               </div>
             </div>
 
             <div className="header-actions">
+              <button
+                id="header-bind-weibo-btn"
+                type="button"
+                className="header-compose-btn"
+                onClick={() => setWeiboBindOpen(true)}
+              >
+                <Plus size={15} strokeWidth={2.5} />
+                绑微博
+              </button>
               <button
                 id="header-backup-btn"
                 type="button"
@@ -83,6 +93,7 @@ const AppShell: React.FC = () => {
       </nav>
 
       {/* Overlays */}
+      <WeiboBindSheet />
       <ItemDetailSheet />
       <SettingsSheet />
 

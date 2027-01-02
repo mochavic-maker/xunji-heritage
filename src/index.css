@@ -3491,3 +3491,113 @@ img {
   background: var(--bg-subtle);
   color: var(--ink-primary);
 }
+
+/* Quick Weibo Bind Sheet */
+.weibo-bind-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weibo-bind-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.weibo-bind-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.weibo-bind-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cinnabar);
+}
+
+.weibo-bind-selected-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.weibo-bind-results {
+  margin-top: 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: hidden;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.weibo-bind-result-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-hairline);
+  transition: background 0.12s ease;
+}
+
+.weibo-bind-result-row:last-child {
+  border-bottom: none;
+}
+
+.weibo-bind-result-row.selected {
+  background: var(--cinnabar-soft);
+}
+
+.weibo-bind-result-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.weibo-bind-result-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weibo-bind-result-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weibo-bind-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #FFFFFF;
+}
+
+.weibo-bind-check.on {
+  background: var(--cinnabar);
+  border-color: var(--cinnabar);
+}
+
+.weibo-bind-hint {
+  margin: 6px 2px 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.55;
+}
+
