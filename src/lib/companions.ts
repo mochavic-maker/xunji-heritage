@@ -74,17 +74,34 @@ export function formatLocalDate(input: Date | number = new Date()): string {
   return `${y}-${m}-${day}`;
 }
 
+/** Check whether a visit has an explicit YYYY-MM-DD calendar date */
+export function isValidVisitedDate(visitedDate?: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test((visitedDate || '').trim());
+}
+
+/** Human-readable label for a visit date (returns "未填日期" when omitted) */
+export function formatVisitDateLabel(visitedDate?: string): string {
+  const trimmed = (visitedDate || '').trim();
+  return isValidVisitedDate(trimmed) ? trimmed : '未填日期';
+}
+
 /** Convert YYYY-MM-DD to a local noon timestamp for consistent sorting & display */
-export function visitedDateToTimestamp(visitedDate: string): number {
+export function visitedDateToTimestamp(visitedDate?: string, fallbackTs?: number): number {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((visitedDate || '').trim());
-  if (!m) return Date.now();
+  if (!m) return fallbackTs ?? Date.now();
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0).getTime();
 }
 
-/** Sort visits newest visit date first, breaking same-day ties by creation time descending */
+/** Sort visits newest visit date first; dateless visits follow dated ones sorted by creation time descending */
 export function compareVisitsDesc(a: CheckinVisitRecord, b: CheckinVisitRecord): number {
-  const cmp = (b.visitedDate || '').localeCompare(a.visitedDate || '');
-  if (cmp !== 0) return cmp;
+  const hasA = isValidVisitedDate(a.visitedDate);
+  const hasB = isValidVisitedDate(b.visitedDate);
+  if (hasA && hasB) {
+    const cmp = b.visitedDate.localeCompare(a.visitedDate);
+    if (cmp !== 0) return cmp;
+  } else if (hasA !== hasB) {
+    return hasA ? -1 : 1;
+  }
   return (b.createdAt || 0) - (a.createdAt || 0);
 }
 

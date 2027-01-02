@@ -15,8 +15,10 @@ import { useApp } from '../context/AppContext';
 import { LIST_META_MAP } from '../data/listRegistry';
 import {
   buildVisitDateBoxStyle,
+  formatVisitDateLabel,
   getContrastTextColor,
   getDetailVisitsMode,
+  isValidVisitedDate,
   setDetailVisitsModeStorage,
 } from '../lib/companions';
 import { buildNavigationUrls, getPrecisionLabel } from '../lib/geo';
@@ -74,7 +76,8 @@ export const ItemDetailSheet: React.FC = () => {
   };
 
   const handleDeleteVisit = async (visitId: string, visitedDate: string) => {
-    if (!window.confirm(`确认删除 ${visitedDate} 的这条打卡记录吗？`)) return;
+    const label = formatVisitDateLabel(visitedDate);
+    if (!window.confirm(`确认删除「${label}」的这条打卡记录吗？`)) return;
     await deleteVisit(visitId);
     showToast('已删除该条打卡记录');
   };
@@ -374,6 +377,7 @@ export const ItemDetailSheet: React.FC = () => {
                       companionsById,
                       soloColor
                     );
+                    const dateLabel = formatVisitDateLabel(visit.visitedDate);
                     const compLabel =
                       visit.companionIds.length === 0
                         ? '独自'
@@ -387,11 +391,11 @@ export const ItemDetailSheet: React.FC = () => {
                         type="button"
                         className="visit-compact-box interactive"
                         style={boxStyle}
-                        title={`${visit.visitedDate} · ${compLabel}${visit.note ? ` · ${visit.note}` : ''}（点击编辑）`}
-                        aria-label={`${visit.visitedDate}，同行：${compLabel}`}
+                        title={`${dateLabel} · ${compLabel}${visit.note ? ` · ${visit.note}` : ''}（点击编辑）`}
+                        aria-label={`${dateLabel}，同行：${compLabel}`}
                         onClick={() => openCheckinSheet(item.id, visit)}
                       >
-                        {visit.visitedDate}
+                        {dateLabel}
                       </button>
                     );
                   })}
@@ -405,6 +409,8 @@ export const ItemDetailSheet: React.FC = () => {
                     companionsById,
                     soloColor
                   );
+                  const hasDate = isValidVisitedDate(visit.visitedDate);
+                  const dateLabel = formatVisitDateLabel(visit.visitedDate);
                   const resolvedComps = visit.companionIds
                     .map((cid) => companionsById[cid])
                     .filter(Boolean);
@@ -414,7 +420,7 @@ export const ItemDetailSheet: React.FC = () => {
                       <div className="detail-visit-main">
                         <div className="detail-visit-top-line">
                           <span className="visit-compact-box" style={boxStyle}>
-                            {visit.visitedDate}
+                            {dateLabel}
                           </span>
                           <div className="visit-feed-companions">
                             {resolvedComps.length === 0 ? (
@@ -433,6 +439,9 @@ export const ItemDetailSheet: React.FC = () => {
                                 </span>
                               ))
                             )}
+                            {!hasDate && (
+                              <span className="visit-hidden-tag">不进动态</span>
+                            )}
                             {visit.source === 'weibo' && (
                               <span className="visit-source-tag">微博自动</span>
                             )}
@@ -445,7 +454,7 @@ export const ItemDetailSheet: React.FC = () => {
                         <button
                           type="button"
                           className="visit-feed-icon-btn"
-                          aria-label={`编辑 ${visit.visitedDate} 打卡记录`}
+                          aria-label={`编辑 ${dateLabel} 打卡记录`}
                           title="编辑日期或同行人物"
                           onClick={() => openCheckinSheet(item.id, visit)}
                         >
@@ -454,7 +463,7 @@ export const ItemDetailSheet: React.FC = () => {
                         <button
                           type="button"
                           className="visit-feed-icon-btn danger"
-                          aria-label={`删除 ${visit.visitedDate} 打卡记录`}
+                          aria-label={`删除 ${dateLabel} 打卡记录`}
                           title="删除此记录"
                           onClick={() => handleDeleteVisit(visit.id, visit.visitedDate)}
                         >

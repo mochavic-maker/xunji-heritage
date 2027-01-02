@@ -15,6 +15,7 @@ import { LIST_META_MAP } from '../data/listRegistry';
 import {
   buildVisitDateBoxStyle,
   getContrastTextColor,
+  isValidVisitedDate,
   visitedDateToTimestamp,
 } from '../lib/companions';
 import { formatWeiboDisplayTitle } from '../lib/weibo';
@@ -108,14 +109,17 @@ export const FeedTab: React.FC = () => {
     return Array.from(byUrl.values());
   }, [weiboLinks, itemsById]);
 
+  // Dateless check-ins still count toward completion rates, but stay off the Feed timeline
   const visitEntries = useMemo((): VisitFeedEntry[] => {
-    return visits.map((v) => ({
-      kind: 'visit',
-      sortTs: visitedDateToTimestamp(v.visitedDate),
-      sortTie: v.createdAt || 0,
-      visit: v,
-      item: itemsById[v.itemId],
-    }));
+    return visits
+      .filter((v) => isValidVisitedDate(v.visitedDate))
+      .map((v) => ({
+        kind: 'visit',
+        sortTs: visitedDateToTimestamp(v.visitedDate, v.createdAt),
+        sortTie: v.createdAt || 0,
+        visit: v,
+        item: itemsById[v.itemId],
+      }));
   }, [visits, itemsById]);
 
   const unifiedTimeline = useMemo((): TimelineItem[] => {

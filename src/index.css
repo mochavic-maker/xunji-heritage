@@ -4566,6 +4566,29 @@ img {
   flex: 1;
 }
 
+.checkin-date-hint {
+  margin-top: 7px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+  background: var(--bg-canvas);
+  border: 1px dashed var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 6px 9px;
+}
+
+.visit-hidden-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+
 
 
 

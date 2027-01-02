@@ -109,10 +109,13 @@ async function syncItemCheckinSummary(
   }
   itemVisits.sort(compareVisitsDesc);
   const latest = itemVisits[0];
+  const hasDate = Boolean(latest.visitedDate && /^\d{4}-\d{2}-\d{2}$/.test(latest.visitedDate.trim()));
   const summary: CheckinRecord = {
     itemId,
-    checkedAt: visitedDateToTimestamp(latest.visitedDate),
-    latestVisitedDate: latest.visitedDate,
+    checkedAt: hasDate
+      ? visitedDateToTimestamp(latest.visitedDate, latest.createdAt)
+      : latest.createdAt || Date.now(),
+    latestVisitedDate: hasDate ? latest.visitedDate : undefined,
     visitCount: itemVisits.length,
     source: latest.source,
   };
@@ -253,10 +256,15 @@ export async function getAllCheckins(): Promise<Record<string, CheckinRecord>> {
   for (const [itemId, list] of byItem) {
     list.sort(compareVisitsDesc);
     const latest = list[0];
+    const hasDate = Boolean(
+      latest.visitedDate && /^\d{4}-\d{2}-\d{2}$/.test(latest.visitedDate.trim())
+    );
     result[itemId] = {
       itemId,
-      checkedAt: visitedDateToTimestamp(latest.visitedDate),
-      latestVisitedDate: latest.visitedDate,
+      checkedAt: hasDate
+        ? visitedDateToTimestamp(latest.visitedDate, latest.createdAt)
+        : latest.createdAt || Date.now(),
+      latestVisitedDate: hasDate ? latest.visitedDate : undefined,
       visitCount: list.length,
       source: latest.source,
     };
@@ -402,7 +410,10 @@ function normalizeImportedVisits(
     return visits.map((v) => ({
       id: v.id || generateRecordId('visit'),
       itemId: v.itemId,
-      visitedDate: v.visitedDate || formatLocalDate(v.createdAt || Date.now()),
+      visitedDate:
+        typeof v.visitedDate === 'string'
+          ? v.visitedDate.trim()
+          : formatLocalDate(v.createdAt || Date.now()),
       companionIds: Array.isArray(v.companionIds) ? v.companionIds : [],
       note: v.note,
       source: v.source || 'manual',

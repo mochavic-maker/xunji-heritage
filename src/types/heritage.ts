@@ -77,7 +77,7 @@ export interface CompanionRecord {
 export interface CheckinVisitRecord {
   id: string;
   itemId: string;
-  /** Local calendar date YYYY-MM-DD (supports backdating / 补打卡) */
+  /** Local calendar date YYYY-MM-DD (supports backdating / 补打卡), or empty string "" when omitted */
   visitedDate: string;
   /** Companion IDs accompanying this visit (empty = 独自) */
   companionIds: string[];
@@ -90,7 +90,7 @@ export interface CheckinVisitRecord {
 export interface CheckinRecord {
   itemId: string;
   checkedAt: number;
-  /** Latest visited date YYYY-MM-DD */
+  /** Latest visited date YYYY-MM-DD (omitted if all visits for this item have no date) */
   latestVisitedDate?: string;
   /** Total number of recorded visits for this item */
   visitCount?: number;

@@ -112,7 +112,7 @@ export const CheckinSheet: React.FC = () => {
   };
 
   const handleSave = async () => {
-    const cleanDate = visitedDate.trim() || formatLocalDate();
+    const cleanDate = visitedDate.trim();
     setSaving(true);
     try {
       if (editVisit) {
@@ -134,10 +134,11 @@ export const CheckinSheet: React.FC = () => {
           createdAt: Date.now(),
         });
         const nextCount = existingVisits.length + 1;
+        const suffix = cleanDate ? '' : '（未填日期，不进动态）';
         showToast(
           nextCount > 1
-            ? `已记录第 ${nextCount} 次打卡：${item.name}`
-            : `已点亮打卡：${item.name}`
+            ? `已记录第 ${nextCount} 次打卡：${item.name}${suffix}`
+            : `已点亮打卡：${item.name}${suffix}`
         );
       }
       closeCheckinSheet();
@@ -148,7 +149,8 @@ export const CheckinSheet: React.FC = () => {
 
   const handleDelete = async () => {
     if (!editVisit) return;
-    if (!window.confirm(`确认删除 ${editVisit.visitedDate} 的这条打卡记录吗？`)) return;
+    const dateLabel = editVisit.visitedDate.trim() || '未填日期';
+    if (!window.confirm(`确认删除「${dateLabel}」的这条打卡记录吗？`)) return;
     setSaving(true);
     try {
       await deleteVisit(editVisit.id);
@@ -158,6 +160,8 @@ export const CheckinSheet: React.FC = () => {
       setSaving(false);
     }
   };
+
+  const isDateless = visitedDate.trim() === '';
 
   return (
     <div
@@ -219,15 +223,15 @@ export const CheckinSheet: React.FC = () => {
             {item.location && <div className="checkin-target-loc">{item.location}</div>}
           </div>
 
-          {/* 1. Date Picker (with quick chips for fast entry & full date picker for backdating) */}
+          {/* 1. Date Picker (supports backdating or omitting date) */}
           <div className="checkin-field-block">
             <div className="checkin-field-header">
               <label htmlFor="checkin-date-input" className="checkin-field-label">
                 <Calendar size={14} />
-                <span>到访日期（支持补打卡）</span>
+                <span>到访日期（可缺省）</span>
               </label>
               <span className="visit-compact-box preview" style={previewStyle}>
-                {visitedDate || todayStr}
+                {isDateless ? '未填日期' : visitedDate}
               </span>
             </div>
 
@@ -241,6 +245,14 @@ export const CheckinSheet: React.FC = () => {
                 onChange={(e) => setVisitedDate(e.target.value)}
               />
               <div className="checkin-date-shortcuts">
+                <button
+                  type="button"
+                  id="checkin-dateless-btn"
+                  className={`checkin-quick-chip ${isDateless ? 'active' : ''}`}
+                  onClick={() => setVisitedDate('')}
+                >
+                  不填日期
+                </button>
                 <button
                   type="button"
                   className={`checkin-quick-chip ${visitedDate === todayStr ? 'active' : ''}`}
@@ -264,6 +276,11 @@ export const CheckinSheet: React.FC = () => {
                 </button>
               </div>
             </div>
+            {isDateless && (
+              <div className="checkin-date-hint">
+                日期缺省时仍计入名录完成率与已打卡状态，但不会出现在「动态」时间线中。
+              </div>
+            )}
           </div>
 
           {/* 2. Companions Multi-Select + Inline Add */}
