@@ -287,16 +287,21 @@ export const MapTab: React.FC = () => {
     [bundle, admin1Store]
   );
 
-  const handleResetWorld = useCallback(() => {
+  const handleClearSelection = useCallback(() => {
     setSelectedRegionId(null);
     setExpandedProvinceId(null);
     setExpandedCountryCode(null);
+  }, []);
+
+  const handleResetWorld = useCallback(() => {
+    handleClearSelection();
     animateCameraTo(computeWorldCamera(vpSize.width, vpSize.height));
-  }, [vpSize, computeWorldCamera, animateCameraTo]);
+  }, [handleClearSelection, vpSize, computeWorldCamera, animateCameraTo]);
 
   const handleFocusChina = useCallback(() => {
     if (!bundle) return;
     setShowChinaProvinces(true);
+    setExpandedProvinceId(null);
     setExpandedCountryCode(null);
     const china = bundle.regionsById['world:156'];
     if (china) {
@@ -991,7 +996,7 @@ export const MapTab: React.FC = () => {
         onPointerCancel={handlePointerUpOrCancel}
         onClick={() => {
           if (gestureRef.current && gestureRef.current.moved > 7) return;
-          setSelectedRegionId(null);
+          handleClearSelection();
         }}
       >
         {loading && (
@@ -1256,7 +1261,7 @@ export const MapTab: React.FC = () => {
           onSelectRegionById={handleSelectRegionById}
           onSetMark={handleSetMark}
           onResetWorld={handleResetWorld}
-          onClose={() => setSelectedRegionId(null)}
+          onClose={handleClearSelection}
         />
       )}
 
