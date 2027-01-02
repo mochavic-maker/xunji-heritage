@@ -18,7 +18,7 @@ import type {
   WeiboLinkRecord,
 } from '../types/heritage';
 
-export type ActiveTab = 'lists' | 'map';
+export type ActiveTab = 'feed' | 'lists' | 'map';
 
 interface AppContextValue {
   // Heritage datasets
@@ -69,7 +69,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [mapMarks, setMapMarks] = useState<Record<string, MapMarkRecord>>({});
   const [dataReady, setDataReady] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('lists');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [pendingMapItemId, setPendingMapItemId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);

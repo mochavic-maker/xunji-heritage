@@ -1,6 +1,7 @@
 import React from 'react';
-import { BookMarked, HardDrive, Map as MapIcon } from 'lucide-react';
+import { BookMarked, Compass, HardDrive, Map as MapIcon } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
+import { FeedTab } from './components/FeedTab';
 import { ItemDetailSheet } from './components/ItemDetailSheet';
 import { ListsTab } from './components/ListsTab';
 import { MapTab } from './components/MapTab';
@@ -21,7 +22,9 @@ const AppShell: React.FC = () => {
               </div>
               <div>
                 <h1 className="brand-title">寻迹</h1>
-                <div className="brand-sub">九大文化遗产名录与足迹地图</div>
+                <div className="brand-sub">
+                  {activeTab === 'feed' ? '微博关联文博动态' : '九大文化遗产名录与足迹地图'}
+                </div>
               </div>
             </div>
 
@@ -42,11 +45,22 @@ const AppShell: React.FC = () => {
       )}
 
       <main className={`main-content ${isMapTab ? 'map-main' : ''}`}>
+        {activeTab === 'feed' && <FeedTab />}
         {activeTab === 'lists' && <ListsTab />}
         {activeTab === 'map' && <MapTab />}
       </main>
 
       <nav className={`bottom-tabbar ${isMapTab ? 'map-tabbar' : ''}`} aria-label="主导航">
+        <button
+          id="nav-tab-feed"
+          type="button"
+          className={`tab-btn ${activeTab === 'feed' ? 'active' : ''}`}
+          onClick={() => setActiveTab('feed')}
+        >
+          <Compass size={21} strokeWidth={activeTab === 'feed' ? 2.3 : 1.8} />
+          <span>动态</span>
+        </button>
+
         <button
           id="nav-tab-lists"
           type="button"

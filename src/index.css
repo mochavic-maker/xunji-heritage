@@ -3114,14 +3114,18 @@ img {
    Teal Theme (省保单位) & Weibo Link Binding UI
    ============================================================ */
 
-.list-tab-card.theme-teal.active {
-  background: var(--teal);
+.list-tab-card.active.theme-teal {
   border-color: var(--teal);
-  color: #FFFFFF;
+  box-shadow: 0 4px 14px rgba(30, 122, 116, 0.14);
 }
 
-.progress-banner.theme-teal {
-  background: linear-gradient(135deg, #1E7A74 0%, #155B56 100%);
+.list-tab-card.theme-teal .list-tab-count strong,
+.progress-banner.theme-teal .progress-banner-stat {
+  color: var(--teal);
+}
+
+.progress-banner.theme-teal .progress-fill {
+  background: var(--teal);
 }
 
 .heritage-pill.theme-teal,
@@ -3136,6 +3140,123 @@ img {
   background: var(--teal);
   color: #FFFFFF;
   border-color: rgba(255, 255, 255, 0.35);
+}
+
+/* Chronological Weibo Feed Timeline */
+.weibo-feed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 14px 20px;
+}
+
+.weibo-feed-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  padding: 13px 14px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.weibo-feed-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.weibo-feed-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.weibo-feed-emblem {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(230, 22, 45, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.weibo-feed-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.weibo-feed-time {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.weibo-feed-del-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--ink-faint);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.weibo-feed-del-btn:active {
+  background: var(--cinnabar-soft);
+  color: var(--cinnabar);
+}
+
+.weibo-feed-link-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  text-decoration: none;
+  color: var(--ink-secondary);
+}
+
+.weibo-feed-link-bar:active {
+  background: var(--bg-subtle);
+}
+
+.weibo-feed-url {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.weibo-feed-open-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #E6162D;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.weibo-feed-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* Clickable Weibo Row Badge */
