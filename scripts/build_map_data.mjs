@@ -887,11 +887,88 @@ function buildChina() {
     geomsByParent.get(pcode).push(g);
   }
 
+  // Helper: repair open boundary chains emitted by topojson.merge() when tiny (~0.01 deg) city-border
+  // quantization gaps prevent two halves of a province's outer perimeter from closing automatically
+  // (which previously caused straight diagonal lines across Shaanxi, Chongqing, and Sichuan).
+  function stitchMergedGeometry(geom) {
+    if (!geom || geom.type !== 'MultiPolygon') return geom;
+    const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const ringBboxArea = (r) => {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of r) {
+        if (p[0] < minX) minX = p[0];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[1] > maxY) maxY = p[1];
+      }
+      return (maxX - minX) * (maxY - minY);
+    };
+
+    const nextPolys = [];
+    for (const poly of geom.coordinates) {
+      const closed = [];
+      const open = [];
+      for (const ring of poly) {
+        if (!ring || ring.length < 3) continue;
+        if (dist(ring[0], ring[ring.length - 1]) <= 1e-4) {
+          closed.push(ring);
+        } else {
+          open.push(ring.slice());
+        }
+      }
+
+      while (open.length > 0) {
+        const cur = open.shift();
+        while (open.length > 0) {
+          const closeD = dist(cur[0], cur[cur.length - 1]);
+          let bestIdx = -1;
+          let bestRev = false;
+          let bestD = Infinity;
+          const tail = cur[cur.length - 1];
+          for (let j = 0; j < open.length; j++) {
+            const cand = open[j];
+            const dStart = dist(tail, cand[0]);
+            if (dStart < bestD) {
+              bestD = dStart;
+              bestIdx = j;
+              bestRev = false;
+            }
+            const dEnd = dist(tail, cand[cand.length - 1]);
+            if (dEnd < bestD) {
+              bestD = dEnd;
+              bestIdx = j;
+              bestRev = true;
+            }
+          }
+          if (bestIdx >= 0 && bestD < 0.08 && bestD < closeD) {
+            const [seg] = open.splice(bestIdx, 1);
+            if (bestRev) seg.reverse();
+            for (const pt of seg) cur.push(pt);
+          } else {
+            break;
+          }
+        }
+        cur.push([cur[0][0], cur[0][1]]);
+        if (cur.length >= 4) closed.push(cur);
+      }
+
+      if (closed.length === 0) continue;
+      // Place largest outer ring first; drop degenerate micro-sliver holes (< 0.002 deg^2 bbox)
+      closed.sort((a, b) => ringBboxArea(b) - ringBboxArea(a));
+      const outer = closed[0];
+      const holes = closed.slice(1).filter((r) => ringBboxArea(r) >= 0.002);
+      nextPolys.push([outer, ...holes]);
+    }
+    return { type: 'MultiPolygon', coordinates: nextPolys };
+  }
+
   for (const [adcode, meta] of provMetaByAdcode.entries()) {
     const childGeoms = geomsByParent.get(adcode) || [];
     const { fallbackGeom, ...props } = meta;
     const mergedGeom =
-      childGeoms.length > 0 ? fixD3Geometry(merge(cityQ, childGeoms)) : fallbackGeom;
+      childGeoms.length > 0
+        ? fixD3Geometry(stitchMergedGeometry(merge(cityQ, childGeoms)))
+        : fallbackGeom;
     provFeatures.push({
       type: 'Feature',
       id: props.id,
