@@ -168,6 +168,7 @@ export const MapTab: React.FC = () => {
   const [showPois, setShowPois] = useState(false);
   const [poiListFilter, setPoiListFilter] = useState<string>('all');
   const [poiStatusFilter, setPoiStatusFilter] = useState<'all' | 'unchecked' | 'checked'>('all');
+  const [poiHideApprox, setPoiHideApprox] = useState(true);
   const [activePoiCluster, setActivePoiCluster] = useState<RenderedPoiCluster | null>(null);
   const [nearbyOpen, setNearbyOpen] = useState(false);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
@@ -1042,6 +1043,7 @@ export const MapTab: React.FC = () => {
       spots: allPoiSpots,
       listFilter: poiListFilter,
       statusFilter: poiStatusFilter,
+      hideApprox: poiHideApprox,
       supersededIds: supersededShengbaoIds,
       checkins,
       camera,
@@ -1056,6 +1058,7 @@ export const MapTab: React.FC = () => {
     allPoiSpots,
     poiListFilter,
     poiStatusFilter,
+    poiHideApprox,
     supersededShengbaoIds,
     checkins,
     camera,
@@ -1535,6 +1538,15 @@ export const MapTab: React.FC = () => {
               : poiStatusFilter === 'unchecked'
                 ? '只看未打'
                 : '只看已打'}
+          </button>
+
+          <button
+            type="button"
+            className={`map-poi-filter-chip ${poiHideApprox ? 'active-status' : ''}`}
+            onClick={() => setPoiHideApprox((prev) => !prev)}
+            title="默认隐藏仅精确到区县中心的扎堆近似点，点击可切换显示全部"
+          >
+            {poiHideApprox ? '仅精准点' : '含区县近似'}
           </button>
 
           <button

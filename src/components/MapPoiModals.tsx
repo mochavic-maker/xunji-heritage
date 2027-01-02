@@ -369,6 +369,7 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
   const [radiusKm, setRadiusKm] = useState<number>(20);
   const [listFilter, setListFilter] = useState<string>('all');
   const [uncheckedOnly, setUncheckedOnly] = useState(false);
+  const [exactOnly, setExactOnly] = useState(true);
   const [visibleLimit, setVisibleLimit] = useState(50);
 
   // Auto-switch to GPS mode as soon as GPS succeeds
@@ -382,7 +383,7 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
     if (open) {
       setVisibleLimit(50);
     }
-  }, [open, anchorMode, radiusKm, listFilter, uncheckedOnly]);
+  }, [open, anchorMode, radiusKm, listFilter, uncheckedOnly, exactOnly]);
 
   const activeAnchor = anchorMode === 'gps' && userLocation ? userLocation : mapCenter;
 
@@ -401,6 +402,7 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
 
     for (let i = 0; i < allItems.length; i++) {
       const item = allItems[i];
+      if (exactOnly && item.coordPrecision === 'region') continue;
       if (listFilter !== 'all' && item.listId !== listFilter) continue;
       if (dedupShengbao && item.listId === 'shengbao' && supersededIds!.has(item.id)) continue;
       if (uncheckedOnly && checkins[item.id]) continue;
@@ -434,7 +436,7 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
 
     results.sort((a, b) => a.distKm - b.distKm);
     return Number.isFinite(radiusKm) ? results : results.slice(0, 100);
-  }, [open, allItems, supersededIds, activeAnchor, radiusKm, listFilter, uncheckedOnly, checkins]);
+  }, [open, allItems, supersededIds, activeAnchor, radiusKm, listFilter, uncheckedOnly, exactOnly, checkins]);
 
   if (!open) return null;
 
@@ -530,6 +532,13 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
               onClick={() => setUncheckedOnly((p) => !p)}
             >
               只看未打
+            </button>
+            <button
+              type="button"
+              className={`map-stats-filter-pill ${exactOnly ? 'active' : ''}`}
+              onClick={() => setExactOnly((p) => !p)}
+            >
+              {exactOnly ? '仅精准点' : '含区县近似'}
             </button>
           </div>
 

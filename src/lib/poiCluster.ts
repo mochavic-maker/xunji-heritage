@@ -54,8 +54,19 @@ const LIST_TIER_PRIORITY: Record<string, number> = {
 function normalizeHeritageName(raw: string): string {
   return (raw || '')
     .replace(/[（(][^）)]*[）)]/g, '')
-    .replace(/[\s·•、，,（）()【】[\]“”"'《》\-—]/g, '')
+    .replace(/[\s·•、，,（）()【】[\]“”"'《》\-—－]/g, '')
     .trim();
+}
+
+function normalizeHeritageAlias(raw: string, group1?: string): string {
+  let s = normalizeHeritageName(raw)
+    .replace(/[及和与暨并]/g, '')
+    .replace(/旧居/g, '故居');
+  const shortProv = (group1 || '').replace(/(省|市|回族自治区|壮族自治区|维吾尔自治区|自治区|特别行政区)$/, '');
+  if (shortProv && s.startsWith(shortProv) && s.length > shortProv.length + 2) {
+    s = s.slice(shortProv.length);
+  }
+  return s;
 }
 
 /**
@@ -65,14 +76,19 @@ function normalizeHeritageName(raw: string): string {
  */
 export function buildSupersededShengbaoSet(allItems: HeritageItem[]): Set<string> {
   const gbByProvName = new Set<string>();
+  const gbByProvAlias = new Set<string>();
   const gbByBucket = new Map<string, string[]>();
 
   for (let i = 0; i < allItems.length; i++) {
     const it = allItems[i];
     if (it.listId !== 'guobao') continue;
     const norm = normalizeHeritageName(it.name);
+    const alias = normalizeHeritageAlias(it.name, it.group1);
     if (norm.length >= 2) {
       gbByProvName.add(`${it.group1}|${norm}`);
+    }
+    if (alias.length >= 2) {
+      gbByProvAlias.add(`${it.group1}|${alias}`);
     }
     if (typeof it.lat === 'number' && typeof it.lng === 'number') {
       const bk = `${Math.round(it.lat * 2000)}:${Math.round(it.lng * 2000)}`;
@@ -82,6 +98,7 @@ export function buildSupersededShengbaoSet(allItems: HeritageItem[]): Set<string
         gbByBucket.set(bk, arr);
       }
       arr.push(norm);
+      if (alias !== norm) arr.push(alias);
     }
   }
 
@@ -90,9 +107,13 @@ export function buildSupersededShengbaoSet(allItems: HeritageItem[]): Set<string
     const it = allItems[i];
     if (it.listId !== 'shengbao') continue;
     const norm = normalizeHeritageName(it.name);
+    const alias = normalizeHeritageAlias(it.name, it.group1);
 
-    // 1. Exact normalized name match in the same province
-    if (norm.length >= 2 && gbByProvName.has(`${it.group1}|${norm}`)) {
+    // 1. Exact or normalized-alias name match in the same province (e.g. 北京鲁迅旧居 ↔ 鲁迅故居, 北海及团城 ↔ 北海、团城)
+    if (
+      (norm.length >= 2 && gbByProvName.has(`${it.group1}|${norm}`)) ||
+      (alias.length >= 3 && gbByProvAlias.has(`${it.group1}|${alias}`))
+    ) {
       superseded.add(it.id);
       continue;
     }
@@ -110,10 +131,14 @@ export function buildSupersededShengbaoSet(allItems: HeritageItem[]): Set<string
           desc.includes('公布为国保') ||
           desc.includes('升为国保');
         const nameOverlaps =
-          norm.length >= 2 &&
-          gbNames.some(
-            (gn) => gn.length >= 2 && (gn.includes(norm) || norm.includes(gn))
-          );
+          (norm.length >= 2 &&
+            gbNames.some(
+              (gn) => gn.length >= 2 && (gn.includes(norm) || norm.includes(gn))
+            )) ||
+          (alias.length >= 3 &&
+            gbNames.some(
+              (gn) => gn.length >= 3 && (gn.includes(alias) || alias.includes(gn))
+            ));
         if (mentionsGuobao || nameOverlaps) {
           superseded.add(it.id);
         }
@@ -255,6 +280,7 @@ export interface ClusterViewportParams {
   spots: ProjectedPoiSpot[];
   listFilter: string; // 'all' or specific listId
   statusFilter: 'all' | 'unchecked' | 'checked';
+  hideApprox?: boolean;
   supersededIds?: Set<string>;
   checkins: Record<string, CheckinRecord>;
   camera: { x: number; y: number; k: number };
@@ -273,6 +299,7 @@ export function clusterVisiblePois(params: ClusterViewportParams): RenderedPoiCl
     spots,
     listFilter,
     statusFilter,
+    hideApprox = false,
     supersededIds,
     checkins,
     camera,
@@ -314,12 +341,14 @@ export function clusterVisiblePois(params: ClusterViewportParams): RenderedPoiCl
   for (let i = 0; i < spots.length; i++) {
     const spot = spots[i];
     if (spot.mapY < minMapY || spot.mapY > maxMapY) continue;
+    if (hideApprox && spot.precision === 'region') continue;
 
     // Filter items inside this spot (deduplicating Guobao-upgraded Shengbao when viewing all lists)
     const tmp: HeritageItem[] = [];
     let checkedInSpot = 0;
     for (let j = 0; j < spot.items.length; j++) {
       const it = spot.items[j];
+      if (hideApprox && it.coordPrecision === 'region') continue;
       if (listFilter !== 'all' && it.listId !== listFilter) continue;
       if (dedupShengbao && it.listId === 'shengbao' && supersededIds!.has(it.id)) continue;
       const isChk = Boolean(checkins[it.id]);
@@ -400,14 +429,23 @@ export function clusterVisiblePois(params: ClusterViewportParams): RenderedPoiCl
       primaryListId = firstItem.listId;
     }
 
-    // Determine scenic spot label cleanly (always actual site/sub-site/venue name, never a district)
+    // Determine scenic spot label cleanly; when all items at a multi-item spot are region-centroid approximations,
+    // label honestly as "XX区（近似中心）" instead of a single unrelated monument name
+    const allRegionApprox =
+      acc.items.length > 1 && acc.items.every((it) => it.coordPrecision === 'region');
     let label = acc.firstSpot.label || firstItem.name;
     if (acc.spotCount === 1) {
       if (acc.items.length === 1) {
         label = acc.firstSpot.label || firstItem.name;
+      } else if (allRegionApprox) {
+        const regName = firstItem.location?.split('·').pop()?.trim() || firstItem.group1;
+        label = `${regName}（区县近似）`;
       } else {
         label = firstItem.venue || acc.firstSpot.label || firstItem.name;
       }
+    } else if (allRegionApprox) {
+      const regName = firstItem.location?.split('·').pop()?.trim() || firstItem.group1;
+      label = `${regName}等（区县近似）`;
     } else {
       const leadName = firstItem.venue || acc.firstSpot.label || firstItem.name;
       label = `${leadName} 等 ${acc.spotCount} 处`;
@@ -428,7 +466,7 @@ export function clusterVisiblePois(params: ClusterViewportParams): RenderedPoiCl
       lat: acc.firstSpot.lat,
       lng: acc.firstSpot.lng,
       label,
-      precision: acc.firstSpot.precision,
+      precision: allRegionApprox ? 'region' : acc.firstSpot.precision,
       primaryListId,
       totalCount: acc.items.length,
       checkedCount: acc.checkedCount,
