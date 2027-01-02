@@ -44,8 +44,31 @@ import {
   RegionHeritageModal,
   STATUS_CONFIG,
 } from './MapModals';
+import {
+  getPreferredStreetProvider,
+  getTencentMapKey,
+  setPreferredStreetProvider,
+  subscribeMapSettings,
+  type StreetMapProvider,
+} from '../lib/mapSettings';
 import { NearbyHeritageModal, PoiSpotModal } from './MapPoiModals';
-import { StreetHeritageMap } from './StreetHeritageMap';
+import {
+  StreetUnderlay,
+  type OverseasTileStyle,
+  type TencentBaseStyle,
+} from './StreetUnderlay';
+
+type AdminOverlayMode = 'translucent' | 'borders' | 'hidden';
+
+function hexToRgba(hex: string, alpha: number): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 interface CameraState {
   x: number;
@@ -123,16 +146,22 @@ export const MapTab: React.FC = () => {
   const [expandedCountryCode, setExpandedCountryCode] = useState<string | null>(null);
   const [showAllChinaCities, setShowAllChinaCities] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
-  const [streetMode, setStreetMode] = useState(false);
-  const [streetInitialCenter, setStreetInitialCenter] = useState<{
-    lat: number;
-    lng: number;
-    zoom: number;
-  }>({ lat: 39.9087, lng: 116.3975, zoom: 11 });
-  const [streetNearbyCenter, setStreetNearbyCenter] = useState<{
-    lat: number;
-    lng: number;
-  } | null>(null);
+
+  // Unified fused street basemap underlay state (shares exact same camera & gestures!)
+  const [streetEnabled, setStreetEnabled] = useState(false);
+  const [streetProvider, setStreetProvider] = useState<StreetMapProvider>(() =>
+    getPreferredStreetProvider()
+  );
+  const [tencentKey, setTencentKey] = useState<string>(() => getTencentMapKey());
+  const [tencentStyle, setTencentStyle] = useState<TencentBaseStyle>('clean');
+  const [overseasStyle, setOverseasStyle] = useState<OverseasTileStyle>('carto');
+  const [adminOverlayMode, setAdminOverlayMode] = useState<AdminOverlayMode>('translucent');
+
+  useEffect(() => {
+    return subscribeMapSettings(() => {
+      setTencentKey(getTencentMapKey());
+    });
+  }, []);
 
   // Heritage POI markers & Nearby discovery state
   const [showPois, setShowPois] = useState(false);
@@ -273,8 +302,8 @@ export const MapTab: React.FC = () => {
     () => Math.max(0.24, Math.min(vpSize.width / WORLD_PERIOD, vpSize.height / MAP_H) * 0.85),
     [vpSize]
   );
-  // Support ultra-deep zoom (up to 4800x) so Macau's 8 tiny parishes (e.g. 望德堂区) and HK's 18 districts fill the screen crisply!
-  const maxScale = useMemo(() => Math.max(4800, (vpSize.width / MAP_W) * 5200), [vpSize]);
+  // Support deep street-level zoom (up to 36000x ≈ Web Mercator zoom 17) for streets, alleys, and Macau/HK parishes
+  const maxScale = useMemo(() => Math.max(36000, (vpSize.width / MAP_W) * 38000), [vpSize]);
 
   const computeWorldCamera = useCallback((vw: number, vh: number): CameraState => {
     const fitW = (vw * 0.98) / WORLD_PERIOD;
@@ -1179,93 +1208,92 @@ export const MapTab: React.FC = () => {
     return out;
   }, [focusedItemPin, camera, vpSize, visibleCopies]);
 
-  const handleEnterStreetMode = useCallback(() => {
-    let lat = currentMapCenter.lat;
-    let lng = currentMapCenter.lng;
-    let zoom = clamp(Math.round(Math.log2(Math.max(1, cameraRef.current.k) * 3.2)) + 3, 5, 14);
+  // Street basemap is visibly rendered beneath the SVG when enabled and within valid zoom range
+  const isStreetCanvasVisible =
+    streetEnabled &&
+    (streetProvider === 'overseas' || (Boolean(tencentKey) && camera.k >= 2.15));
 
-    if (selectedRegion?.props.center && selectedRegion.props.center.length === 2) {
-      lng = selectedRegion.props.center[0];
-      lat = selectedRegion.props.center[1];
-      zoom =
-        selectedRegion.props.level === 'district'
-          ? 12
-          : selectedRegion.props.level === 'city'
-            ? 11
-            : selectedRegion.props.level === 'province'
-              ? 7
-              : 6;
-    } else if (cameraRef.current.k < 2.2) {
-      // If user was zoomed all the way out on the globe, open comfortably on Beijing center
-      lat = 39.9087;
-      lng = 116.3975;
-      zoom = 11;
+  const getOverlayFill = (rawFill: string): string => {
+    if (!isStreetCanvasVisible) return rawFill;
+    if (adminOverlayMode === 'hidden' || adminOverlayMode === 'borders') {
+      return 'rgba(255, 255, 255, 0.008)';
     }
+    if (rawFill === UNVISITED_FILL || rawFill === '#FFFFFF') {
+      return 'rgba(255, 255, 255, 0.008)';
+    }
+    return hexToRgba(rawFill, 0.34);
+  };
 
-    setStreetInitialCenter({ lat, lng, zoom });
-    setStreetMode(true);
-  }, [currentMapCenter, selectedRegion]);
+  const handleToggleStreet = useCallback(() => {
+    setStreetEnabled((prev) => {
+      const next = !prev;
+      if (next && !showPois) {
+        // Turning on street basemap keeps exact center & zoom; gently hint if zoomed at world level
+        if (streetProvider === 'tencent' && tencentKey && cameraRef.current.k < 2.2) {
+          showToast('已开启街道底图，放大至国家/省市级即可显现高清路网');
+        }
+      }
+      return next;
+    });
+  }, [showPois, streetProvider, tencentKey, showToast]);
+
+  const handleSwitchStreetProvider = useCallback((next: StreetMapProvider) => {
+    setStreetProvider(next);
+    setPreferredStreetProvider(next);
+  }, []);
+
+  const handleCycleAdminOverlay = useCallback(() => {
+    setAdminOverlayMode((prev) => {
+      const next: AdminOverlayMode =
+        prev === 'translucent' ? 'borders' : prev === 'borders' ? 'hidden' : 'translucent';
+      showToast(
+        next === 'translucent'
+          ? '行政层：半透明着色叠加'
+          : next === 'borders'
+            ? '行政层：仅显示边界线'
+            : '行政层：已隐藏（纯街道）'
+      );
+      return next;
+    });
+  }, [showToast]);
+
+  const handleCycleStreetStyle = useCallback(() => {
+    if (streetProvider === 'tencent') {
+      setTencentStyle((prev) => {
+        const next: TencentBaseStyle =
+          prev === 'clean' ? 'full' : prev === 'full' ? 'satellite' : 'clean';
+        showToast(
+          next === 'clean'
+            ? '腾讯底图：简约去噪'
+            : next === 'full'
+              ? '腾讯底图：完整街景'
+              : '腾讯底图：卫星影像'
+        );
+        return next;
+      });
+    } else {
+      setOverseasStyle((prev) => {
+        const next: OverseasTileStyle = prev === 'carto' ? 'osm' : 'carto';
+        showToast(next === 'carto' ? '海外底图：Carto 清爽街道' : '海外底图：OpenStreetMap');
+        return next;
+      });
+    }
+  }, [streetProvider, showToast]);
 
   return (
     <div className="map-tab-root">
-      {streetMode ? (
-        <StreetHeritageMap
-          allItems={allItems}
-          checkins={checkins}
-          initialCenter={streetInitialCenter}
-          poiListFilter={poiListFilter}
-          setPoiListFilter={setPoiListFilter}
-          poiStatusFilter={poiStatusFilter}
-          setPoiStatusFilter={setPoiStatusFilter}
-          onExitStreetMode={() => {
-            setStreetMode(false);
-            setStreetNearbyCenter(null);
-          }}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenNearby={(lat, lng) => {
-            setStreetNearbyCenter({ lat, lng });
-            setNearbyOpen(true);
-          }}
-          onOpenItemDetail={openItemDetail}
-          onOpenSpotModal={(items, title) => {
-            const first = items[0];
-            if (!first) return;
-            const checkedCount = items.filter((it) => Boolean(checkins[it.id])).length;
-            setActivePoiCluster({
-              key: `street_${first.id}`,
-              sx: 0,
-              sy: 0,
-              bounds: [
-                [0, 0],
-                [0, 0],
-              ],
-              isSingleSpot: true,
-              lat: first.lat ?? streetInitialCenter.lat,
-              lng: first.lng ?? streetInitialCenter.lng,
-              label: title,
-              precision: first.coordPrecision || 'exact',
-              primaryListId: first.listId,
-              totalCount: items.length,
-              checkedCount,
-              items,
-            });
-          }}
-          showToast={showToast}
-        />
-      ) : (
-        <>
-          {/* Floating dark translucent top toolbar */}
-          <header className="map-topbar">
-            <div className="map-topbar-left">
-              <button
-                id="map-stats-open-btn"
-                type="button"
-                className="map-tool-btn"
-                aria-label="打开足迹统计"
-                title="足迹统计"
-                onClick={() => setStatsOpen(true)}
-              >
-                <BarChart3 size={18} />
+      {/* Floating dark translucent top toolbar */}
+      <header className="map-topbar">
+        <div className="map-topbar-left">
+          <button
+            id="map-stats-open-btn"
+            type="button"
+            className="map-tool-btn"
+            aria-label="打开足迹统计"
+            title="足迹统计"
+            onClick={() => setStatsOpen(true)}
+          >
+            <BarChart3 size={18} />
           </button>
 
           <div className="map-topbar-title-group">
@@ -1364,21 +1392,21 @@ export const MapTab: React.FC = () => {
               return next;
             });
           }}
-          title="在地图上叠加显示 8 大名录文物点位"
+          title="在地图上叠加显示九大名录文物点位"
         >
           <MapPin size={12} />
           <span>文物点</span>
         </button>
 
         <button
-          id="map-open-street-btn"
+          id="map-toggle-street-btn"
           type="button"
-          className="map-quick-pill street-cta-pill"
-          onClick={handleEnterStreetMode}
-          title="切换至腾讯高清街道古迹地图（支持海外免Key街道底图）"
+          className={`map-quick-pill ${streetEnabled ? 'active street-active' : ''}`}
+          onClick={handleToggleStreet}
+          title="叠加腾讯/海外街道底图（保持当前中心与比例尺不变，行政区划自动半透明融合）"
         >
           <StreetMapIcon size={12} />
-          <span>街道图</span>
+          <span>街道</span>
         </button>
 
         <button
@@ -1392,6 +1420,57 @@ export const MapTab: React.FC = () => {
           <span>附近</span>
         </button>
       </div>
+
+      {/* Compact fused street underlay controls (visible only when 街道 is ON) */}
+      {streetEnabled && (
+        <div
+          className={`map-street-controlbar ${showPois ? 'with-poi-bar' : ''}`}
+          role="toolbar"
+          aria-label="街道底图融合设置"
+        >
+          <button
+            type="button"
+            className={`map-poi-filter-chip ${streetProvider === 'tencent' ? 'active theme-teal' : ''}`}
+            onClick={() => handleSwitchStreetProvider('tencent')}
+          >
+            国内·腾讯
+          </button>
+          <button
+            type="button"
+            className={`map-poi-filter-chip ${streetProvider === 'overseas' ? 'active theme-indigo' : ''}`}
+            onClick={() => handleSwitchStreetProvider('overseas')}
+          >
+            海外·全球
+          </button>
+          <button
+            type="button"
+            className="map-poi-filter-chip"
+            onClick={handleCycleStreetStyle}
+          >
+            底图:
+            {streetProvider === 'tencent'
+              ? tencentStyle === 'clean'
+                ? '简约'
+                : tencentStyle === 'full'
+                  ? '完整'
+                  : '卫星'
+              : overseasStyle === 'carto'
+                ? 'Carto'
+                : 'OSM'}
+          </button>
+          <button
+            type="button"
+            className={`map-poi-filter-chip ${adminOverlayMode !== 'hidden' ? 'active-status' : ''}`}
+            onClick={handleCycleAdminOverlay}
+          >
+            {adminOverlayMode === 'translucent'
+              ? '行政:半透'
+              : adminOverlayMode === 'borders'
+                ? '行政:仅边框'
+                : '行政:隐藏'}
+          </button>
+        </div>
+      )}
 
       {/* Slim floating POI category & status filter bar (visible when 文物点 layer is ON) */}
       {showPois && (
@@ -1483,11 +1562,11 @@ export const MapTab: React.FC = () => {
         </div>
       )}
 
-      {/* Interactive SVG Map Viewport */}
+      {/* Interactive SVG Map Viewport (with optional pixel-locked Street Underlay underneath!) */}
       <div
         ref={viewportRef}
         id="map-canvas-viewport"
-        className="map-viewport"
+        className={`map-viewport ${isStreetCanvasVisible ? 'street-active' : ''}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUpOrCancel}
@@ -1497,6 +1576,21 @@ export const MapTab: React.FC = () => {
           setSelectedRegionId(null);
         }}
       >
+        {streetEnabled && (
+          <StreetUnderlay
+            provider={streetProvider}
+            tencentKey={tencentKey}
+            tencentStyle={tencentStyle}
+            overseasStyle={overseasStyle}
+            camera={camera}
+            vpSize={vpSize}
+            visibleCopies={visibleCopies}
+            onSwitchProvider={handleSwitchStreetProvider}
+            onOpenSettings={() => setSettingsOpen(true)}
+            showToast={showToast}
+          />
+        )}
+
         {loading && (
           <div className="map-loading-overlay">
             <div className="map-loading-card">正在载入离线世界与省市矢量地图…</div>
@@ -1509,7 +1603,7 @@ export const MapTab: React.FC = () => {
           </div>
         )}
 
-        {bundle && (
+        {bundle && !(isStreetCanvasVisible && adminOverlayMode === 'hidden') && (
           <svg
             className="map-svg"
             width={vpSize.width}
@@ -1548,13 +1642,13 @@ export const MapTab: React.FC = () => {
                           return null;
                         }
                         const isSelected = selectedRegionId === c.id;
-                        const fill = fillById[c.id] || UNVISITED_FILL;
+                        const fill = getOverlayFill(fillById[c.id] || UNVISITED_FILL);
                         return (
                           <path
                             key={c.id}
                             d={c.pathD}
                             fill={fill}
-                            stroke={isSelected ? '#0F172A' : '#8BA4BC'}
+                            stroke={isSelected ? '#0F172A' : isStreetCanvasVisible ? 'rgba(51, 65, 85, 0.45)' : '#8BA4BC'}
                             strokeWidth={isSelected ? 1.8 : 0.65}
                             vectorEffect="non-scaling-stroke"
                             className="map-region-path"
@@ -1571,8 +1665,8 @@ export const MapTab: React.FC = () => {
                           <path
                             key={`marked-${f.id}`}
                             d={f.pathD}
-                            fill={fillById[f.id] || UNVISITED_FILL}
-                            stroke="rgba(15, 23, 42, 0.35)"
+                            fill={getOverlayFill(fillById[f.id] || UNVISITED_FILL)}
+                            stroke="rgba(15, 23, 42, 0.38)"
                             strokeWidth={0.55}
                             vectorEffect="non-scaling-stroke"
                             className="map-region-path"
@@ -1591,13 +1685,13 @@ export const MapTab: React.FC = () => {
                           const parentExplicit = f.props.parentId
                             ? mapMarks[f.props.parentId]?.status
                             : undefined;
-                          const fill = ownFill || getSoftParentTint(parentExplicit);
+                          const fill = getOverlayFill(ownFill || getSoftParentTint(parentExplicit));
                           return (
                             <path
                               key={f.id}
                               d={f.pathD}
                               fill={fill}
-                              stroke={isSelected ? '#0F172A' : '#64748B'}
+                              stroke={isSelected ? '#0F172A' : isStreetCanvasVisible ? 'rgba(51, 65, 85, 0.48)' : '#64748B'}
                               strokeWidth={isSelected ? 2 : 0.65}
                               vectorEffect="non-scaling-stroke"
                               className="map-region-path"
@@ -1612,15 +1706,13 @@ export const MapTab: React.FC = () => {
                     {showChinaProvinces && chinaVisibleInCopy && (
                       <g className="map-layer-china-provinces">
                         {bundle.provinces.map((p) => {
-                          // When a province's cities/districts are rendered in Layer 3, skip its Layer 2 base polygon
-                          // so derived province colors can never bleed around district/city edges at high zoom.
                           const hasCities = (bundle.citiesByProvinceId[p.id]?.length || 0) > 0;
                           if (hasCities && (expandedProvinceId === p.id || showAllChinaCities)) {
                             return null;
                           }
                           const isSelected = selectedRegionId === p.id;
                           const isChinaSelected = selectedRegionId === 'world:156';
-                          const fill = fillById[p.id] || UNVISITED_FILL;
+                          const fill = getOverlayFill(fillById[p.id] || UNVISITED_FILL);
                           return (
                             <path
                               key={p.id}
@@ -1631,7 +1723,9 @@ export const MapTab: React.FC = () => {
                                   ? '#0F172A'
                                   : isChinaSelected
                                     ? '#334155'
-                                    : '#7C93AA'
+                                    : isStreetCanvasVisible
+                                      ? 'rgba(51, 65, 85, 0.5)'
+                                      : '#7C93AA'
                               }
                               strokeWidth={isSelected ? 2 : isChinaSelected ? 0.95 : 0.7}
                               vectorEffect="non-scaling-stroke"
@@ -1652,13 +1746,13 @@ export const MapTab: React.FC = () => {
                           const parentExplicit = city.props.parentId
                             ? mapMarks[city.props.parentId]?.status
                             : undefined;
-                          const fill = ownFill || getSoftParentTint(parentExplicit);
+                          const fill = getOverlayFill(ownFill || getSoftParentTint(parentExplicit));
                           return (
                             <path
                               key={city.id}
                               d={city.pathD}
                               fill={fill}
-                              stroke={isSelected ? '#0F172A' : '#64748B'}
+                              stroke={isSelected ? '#0F172A' : isStreetCanvasVisible ? 'rgba(51, 65, 85, 0.52)' : '#64748B'}
                               strokeWidth={isSelected ? 2 : 0.65}
                               vectorEffect="non-scaling-stroke"
                               className="map-region-path"
@@ -1727,7 +1821,7 @@ export const MapTab: React.FC = () => {
         )}
 
         {/* Crisp native-font small text labels overlaid in exact screen coordinates */}
-        {visibleLabels.length > 0 && (
+        {visibleLabels.length > 0 && !(isStreetCanvasVisible && adminOverlayMode === 'hidden') && (
           <div className="map-labels-layer" aria-hidden="true">
             {visibleLabels.map((lbl) => (
               <span
@@ -1746,55 +1840,85 @@ export const MapTab: React.FC = () => {
         {/* Clustered Heritage POI Markers Layer (60fps GPU-composited screen overlay) */}
         {showPois && visiblePoiClusters.length > 0 && (
           <div className="map-poi-layer" aria-label="文化遗产点位标记">
-            {visiblePoiClusters.map((c) => {
-              const allChecked = c.checkedCount > 0 && c.checkedCount === c.totalCount;
-              const partialChecked = c.checkedCount > 0 && c.checkedCount < c.totalCount;
-              const listMeta = LIST_META_MAP[c.primaryListId];
-              const themeClass = listMeta ? `theme-${listMeta.theme}` : 'theme-cinnabar';
-              const isSingleItem = c.totalCount === 1;
-              const isVenueStack = c.isSingleSpot && c.totalCount > 1;
-              const sizeClass =
-                c.totalCount >= 100
-                  ? 'size-lg'
-                  : c.totalCount >= 10
-                    ? 'size-md'
-                    : isSingleItem
-                      ? 'size-dot'
-                      : 'size-sm';
+            {(() => {
+              const showPoiPills = streetEnabled && camera.k >= 55;
+              const pillBoxes: Array<[number, number, number, number]> = [];
+              return visiblePoiClusters.map((c) => {
+                const allChecked = c.checkedCount > 0 && c.checkedCount === c.totalCount;
+                const partialChecked = c.checkedCount > 0 && c.checkedCount < c.totalCount;
+                const listMeta = LIST_META_MAP[c.primaryListId];
+                const themeClass = listMeta ? `theme-${listMeta.theme}` : 'theme-cinnabar';
+                const isSingleItem = c.totalCount === 1;
+                const isVenueStack = c.isSingleSpot && c.totalCount > 1;
+                const sizeClass =
+                  c.totalCount >= 100
+                    ? 'size-lg'
+                    : c.totalCount >= 10
+                      ? 'size-md'
+                      : isSingleItem
+                        ? 'size-dot'
+                        : 'size-sm';
 
-              return (
-                <button
-                  key={c.key}
-                  type="button"
-                  className={`map-poi-pin ${sizeClass} ${themeClass} ${
-                    allChecked ? 'all-checked' : partialChecked ? 'partial-checked' : ''
-                  } ${isVenueStack ? 'venue-stack' : ''}`}
-                  style={{
-                    transform: `translate3d(${c.sx}px, ${c.sy}px, 0) translate(-50%, -50%)`,
-                  }}
-                  title={
-                    isSingleItem
-                      ? c.label
-                      : `${c.label}（${c.totalCount} 项，已打 ${c.checkedCount}）`
+                let pillText: string | null = null;
+                if (showPoiPills && (isSingleItem || isVenueStack) && pillBoxes.length < 28) {
+                  const rawLbl = c.label.length > 10 ? c.label.slice(0, 9) + '…' : c.label;
+                  const estW = rawLbl.length * 10 + 14;
+                  const bx0 = c.sx - estW / 2;
+                  const by0 = c.sy + 10;
+                  const bx1 = c.sx + estW / 2;
+                  const by1 = c.sy + 28;
+                  let collides = false;
+                  for (const [ox0, oy0, ox1, oy1] of pillBoxes) {
+                    if (bx0 < ox1 + 3 && bx1 > ox0 - 3 && by0 < oy1 + 2 && by1 > oy0 - 2) {
+                      collides = true;
+                      break;
+                    }
                   }
-                  aria-label={
-                    isSingleItem
-                      ? c.label
-                      : `${c.label}，共 ${c.totalCount} 项名录`
+                  if (!collides) {
+                    pillBoxes.push([bx0, by0, bx1, by1]);
+                    pillText = rawLbl;
                   }
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => handlePoiClusterTap(c, e)}
-                >
-                  {isSingleItem ? (
-                    <span className="map-poi-dot-core" />
-                  ) : (
-                    <span className="map-poi-count">
-                      {c.totalCount > 999 ? '999+' : c.totalCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                }
+
+                return (
+                  <button
+                    key={c.key}
+                    type="button"
+                    className={`map-poi-pin ${sizeClass} ${themeClass} ${
+                      allChecked ? 'all-checked' : partialChecked ? 'partial-checked' : ''
+                    } ${isVenueStack ? 'venue-stack' : ''}`}
+                    style={{
+                      transform: `translate3d(${c.sx}px, ${c.sy}px, 0) translate(-50%, -50%)`,
+                    }}
+                    title={
+                      isSingleItem
+                        ? c.label
+                        : `${c.label}（${c.totalCount} 项，已打 ${c.checkedCount}）`
+                    }
+                    aria-label={
+                      isSingleItem
+                        ? c.label
+                        : `${c.label}，共 ${c.totalCount} 项名录`
+                    }
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => handlePoiClusterTap(c, e)}
+                  >
+                    {isSingleItem ? (
+                      <span className="map-poi-dot-core" />
+                    ) : (
+                      <span className="map-poi-count">
+                        {c.totalCount > 999 ? '999+' : c.totalCount}
+                      </span>
+                    )}
+                    {pillText && (
+                      <span className={`map-poi-street-pill ${allChecked ? 'checked' : ''}`}>
+                        {pillText}
+                      </span>
+                    )}
+                  </button>
+                );
+              });
+            })()}
           </div>
         )}
 
@@ -1863,8 +1987,6 @@ export const MapTab: React.FC = () => {
           onClose={() => setSelectedRegionId(null)}
         />
       )}
-        </>
-      )}
 
       {/* Region Heritage Checklist Drawer */}
       <RegionHeritageModal
@@ -1903,17 +2025,11 @@ export const MapTab: React.FC = () => {
         checkins={checkins}
         weiboLinksByItemId={weiboLinksByItemId}
         userLocation={userLocation}
-        mapCenter={streetMode && streetNearbyCenter ? streetNearbyCenter : currentMapCenter}
+        mapCenter={currentMapCenter}
         locating={locatingGps}
         locateError={locateError}
         onRequestGps={handleRequestGps}
-        onLocateItem={(item) => {
-          if (streetMode && typeof item.lat === 'number' && typeof item.lng === 'number') {
-            setNearbyOpen(false);
-            setStreetMode(false);
-          }
-          handleLocateHeritageItem(item);
-        }}
+        onLocateItem={handleLocateHeritageItem}
         onToggleCheckin={async (itemId) => {
           const wasChecked = Boolean(checkins[itemId]);
           await toggleCheckin(itemId);
