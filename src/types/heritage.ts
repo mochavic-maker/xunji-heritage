@@ -29,6 +29,14 @@ export interface RawHeritageItem {
   searchText?: string;
   /** Pre-computed leaf administrative region IDs matching the vector map (e.g. "cn:110101", "adm1:JP-29", "world:250") */
   regionIds?: string[];
+  /** WGS-84 latitude */
+  lat?: number;
+  /** WGS-84 longitude */
+  lng?: number;
+  /** Coordinate accuracy level: exact monument/site, museum/temple venue, or admin region centroid */
+  coordPrecision?: 'exact' | 'venue' | 'region';
+  /** Museum, temple, or custody institution name for same-venue grouping on the map */
+  venue?: string;
 }
 
 export interface HeritageItem extends RawHeritageItem {

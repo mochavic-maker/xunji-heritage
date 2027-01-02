@@ -2,6 +2,7 @@ import { geoMercator, geoPath } from 'd3-geo';
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
+import { usesGcj02MapLayer, wgs84ToGcj02 } from '../lib/geo';
 
 export type MapRegionLevel = 'country' | 'province' | 'city' | 'district' | 'admin1';
 
@@ -83,6 +84,36 @@ const projection = geoMercator()
   .translate([MAP_W / 2, MAP_H * 0.6]);
 
 const pathGenerator = geoPath(projection);
+
+/**
+ * Project a WGS-84 (lat, lng) coordinate into MAP_W x MAP_H SVG coordinates,
+ * automatically converting China Mainland / HK / Macau coordinates to GCJ-02
+ * so pins align to the meter with our China vector boundaries.
+ */
+export function projectGeoPoint(
+  lat: number,
+  lng: number,
+  regionIds?: string[]
+): [number, number] | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const clampedLat = Math.max(-83, Math.min(83, lat));
+  const [projLng, projLat] = usesGcj02MapLayer(regionIds, clampedLat, lng)
+    ? wgs84ToGcj02(lng, clampedLat)
+    : [lng, clampedLat];
+  const pt = projection([projLng, projLat]);
+  if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return null;
+  return [pt[0], pt[1]];
+}
+
+/** Invert projected SVG coordinates [x, y] back to approximate WGS-84 [lat, lng] */
+export function invertMapPoint(mapX: number, mapY: number): [number, number] | null {
+  if (!projection.invert) return null;
+  const res = projection.invert([mapX, mapY]);
+  if (!res || !Number.isFinite(res[0]) || !Number.isFinite(res[1])) return null;
+  const lng = ((((res[0] + 180) % 360) + 360) % 360) - 180;
+  const lat = Math.max(-85, Math.min(85, res[1]));
+  return [lat, lng];
+}
 
 let cachedBundlePromise: Promise<MapBundle> | null = null;
 let cachedAdmin1Promise: Promise<WorldAdmin1Store> | null = null;

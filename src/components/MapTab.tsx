@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  Compass,
   Globe2,
   HardDrive,
   Layers,
+  MapPin,
   Minus,
   Plus,
   RotateCcw,
@@ -11,18 +13,26 @@ import {
   Tag,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { HERITAGE_LISTS, LIST_META_MAP } from '../data/listRegistry';
 import {
+  invertMapPoint,
   loadMapBundle,
   loadWorldAdmin1,
   MAP_H,
   MAP_LEFT,
   MAP_RIGHT,
   MAP_W,
+  projectGeoPoint,
   WORLD_PERIOD,
   type MapBundle,
   type MapRegionFeature,
   type WorldAdmin1Store,
 } from '../data/mapLoader';
+import {
+  buildProjectedPoiSpots,
+  clusterVisiblePois,
+  type RenderedPoiCluster,
+} from '../lib/poiCluster';
 import type { HeritageItem, MapMarkStatus } from '../types/heritage';
 import {
   getEffectiveStatus,
@@ -32,6 +42,7 @@ import {
   RegionHeritageModal,
   STATUS_CONFIG,
 } from './MapModals';
+import { NearbyHeritageModal, PoiSpotModal } from './MapPoiModals';
 
 interface CameraState {
   x: number;
@@ -85,10 +96,13 @@ function getSoftParentTint(status?: MapMarkStatus): string {
 export const MapTab: React.FC = () => {
   const {
     allItems,
+    itemsById,
     checkins,
     postsByItemId,
     toggleCheckin,
     openItemDetail,
+    pendingMapItemId,
+    clearPendingMapItem,
     mapMarks,
     setMapMark,
     setSettingsOpen,
@@ -106,6 +120,22 @@ export const MapTab: React.FC = () => {
   const [expandedCountryCode, setExpandedCountryCode] = useState<string | null>(null);
   const [showAllChinaCities, setShowAllChinaCities] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
+
+  // Heritage POI markers & Nearby discovery state
+  const [showPois, setShowPois] = useState(false);
+  const [poiListFilter, setPoiListFilter] = useState<string>('all');
+  const [poiStatusFilter, setPoiStatusFilter] = useState<'all' | 'unchecked' | 'checked'>('all');
+  const [activePoiCluster, setActivePoiCluster] = useState<RenderedPoiCluster | null>(null);
+  const [nearbyOpen, setNearbyOpen] = useState(false);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [locateError, setLocateError] = useState<string | null>(null);
+  const [focusedItemPin, setFocusedItemPin] = useState<{
+    id: string;
+    name: string;
+    mapX: number;
+    mapY: number;
+  } | null>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
@@ -828,6 +858,210 @@ export const MapTab: React.FC = () => {
     expandedCountryCode,
   ]);
 
+  // Pre-project & group all heritage items with WGS-84 coordinates once (<10ms)
+  const allPoiSpots = useMemo(() => buildProjectedPoiSpots(allItems), [allItems]);
+
+  // Viewport-culled spatial grid clusters for smooth 60fps mobile rendering
+  const visiblePoiClusters = useMemo(() => {
+    if (!showPois || !bundle || allPoiSpots.length === 0) return [];
+    return clusterVisiblePois({
+      spots: allPoiSpots,
+      listFilter: poiListFilter,
+      statusFilter: poiStatusFilter,
+      checkins,
+      camera,
+      vpWidth: vpSize.width,
+      vpHeight: vpSize.height,
+      visibleCopies,
+      hasBottomSheet: Boolean(selectedRegion),
+    });
+  }, [
+    showPois,
+    bundle,
+    allPoiSpots,
+    poiListFilter,
+    poiStatusFilter,
+    checkins,
+    camera,
+    vpSize.width,
+    vpSize.height,
+    visibleCopies,
+    selectedRegion,
+  ]);
+
+  const flyToPoint = useCallback(
+    (mapX: number, mapY: number, minK = 22) => {
+      const vw = vpSizeRef.current.width;
+      const vh = vpSizeRef.current.height;
+      const targetK = clamp(Math.max(cameraRef.current.k, minK), minScale, maxScale);
+      const targetX = wrapCameraX(vw / 2 - mapX * targetK, targetK, vw);
+      const targetY = clampCameraY(vh / 2 - mapY * targetK, targetK, vh);
+      animateCameraTo({ x: targetX, y: targetY, k: targetK });
+    },
+    [minScale, maxScale, animateCameraTo]
+  );
+
+  const handleLocateHeritageItem = useCallback(
+    (item: HeritageItem) => {
+      if (typeof item.lat !== 'number' || typeof item.lng !== 'number') {
+        showToast('该条目暂未收录地理坐标');
+        return;
+      }
+      const pt = projectGeoPoint(item.lat, item.lng, item.regionIds);
+      if (!pt) return;
+
+      setShowPois(true);
+      if (poiListFilter !== 'all' && poiListFilter !== item.listId) {
+        setPoiListFilter('all');
+      }
+      setSelectedRegionId(null);
+      setNearbyOpen(false);
+      setActivePoiCluster(null);
+      setHeritageModalOpen(false);
+      setSearchOpen(false);
+      setStatsOpen(false);
+
+      // Expand China province or foreign country in background for rich local context
+      const firstRid = item.regionIds?.[0];
+      if (firstRid && bundle) {
+        const feat = bundle.regionsById[firstRid];
+        if (feat?.props.level === 'province') {
+          setShowChinaProvinces(true);
+          setExpandedProvinceId(feat.id);
+        } else if (feat?.props.parentId && feat.props.parentId.startsWith('cn:')) {
+          setShowChinaProvinces(true);
+          setExpandedProvinceId(feat.props.parentId);
+        } else if (firstRid.startsWith('adm1:') && admin1Store) {
+          const entry = admin1Store.entriesById[firstRid];
+          if (entry?.props.countryCode) {
+            setExpandedCountryCode(entry.props.countryCode);
+          }
+        }
+      }
+
+      setFocusedItemPin({ id: item.id, name: item.name, mapX: pt[0], mapY: pt[1] });
+      flyToPoint(pt[0], pt[1], item.coordPrecision === 'region' ? 14 : 36);
+      showToast(`已定位至「${item.name}」`);
+    },
+    [bundle, admin1Store, poiListFilter, flyToPoint, showToast]
+  );
+
+  // Consume cross-tab "locate item on map" trigger from ItemDetailSheet
+  useEffect(() => {
+    if (!pendingMapItemId || !bundle) return;
+    const item = itemsById[pendingMapItemId];
+    if (item) {
+      handleLocateHeritageItem(item);
+    }
+    clearPendingMapItem();
+  }, [pendingMapItemId, bundle, itemsById, handleLocateHeritageItem, clearPendingMapItem]);
+
+  const handlePoiClusterTap = useCallback(
+    (cluster: RenderedPoiCluster, e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (gestureRef.current && gestureRef.current.moved > 7) return;
+      setFocusedItemPin(null);
+
+      const curK = cameraRef.current.k;
+      const spreadPx =
+        Math.max(
+          cluster.bounds[1][0] - cluster.bounds[0][0],
+          cluster.bounds[1][1] - cluster.bounds[0][1]
+        ) * curK;
+
+      if (cluster.isSingleSpot || spreadPx < 10 || curK >= maxScale * 0.45) {
+        setActivePoiCluster(cluster);
+        return;
+      }
+
+      // Zoom into spatial cluster to expand individual sites/museums
+      const pad = Math.max(
+        (cluster.bounds[1][0] - cluster.bounds[0][0]) * 0.2,
+        (cluster.bounds[1][1] - cluster.bounds[0][1]) * 0.2,
+        0.18 / Math.max(1, curK / 4)
+      );
+      flyToBounds(
+        [
+          [cluster.bounds[0][0] - pad, cluster.bounds[0][1] - pad],
+          [cluster.bounds[1][0] + pad, cluster.bounds[1][1] + pad],
+        ],
+        false
+      );
+    },
+    [maxScale, flyToBounds]
+  );
+
+  const handleRequestGps = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocateError('当前浏览器不支持 GPS 定位');
+      return;
+    }
+    setLocatingGps(true);
+    setLocateError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setUserLocation({ lat, lng });
+        setLocatingGps(false);
+        setLocateError(null);
+        showToast('已获取当前位置');
+      },
+      (err) => {
+        setLocatingGps(false);
+        if (err.code === err.PERMISSION_DENIED) {
+          setLocateError('定位权限未开启');
+        } else if (err.code === err.TIMEOUT) {
+          setLocateError('定位超时，请重试');
+        } else {
+          setLocateError('暂时无法获取定位');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  }, [showToast]);
+
+  // Compute current map center in WGS-84 for Nearby modal "以当前地图中心" mode
+  const currentMapCenter = useMemo(() => {
+    const mapCx = (vpSize.width / 2 - camera.x) / camera.k;
+    const mapCy = (vpSize.height / 2 - camera.y) / camera.k;
+    const inv = invertMapPoint(mapCx, mapCy);
+    if (inv) return { lat: inv[0], lng: inv[1] };
+    return { lat: 39.9042, lng: 116.4074 };
+  }, [camera, vpSize]);
+
+  // Screen positions for user's blue GPS dot
+  const userDotPositions = useMemo(() => {
+    if (!userLocation) return [];
+    const pt = projectGeoPoint(userLocation.lat, userLocation.lng);
+    if (!pt) return [];
+    const sy = pt[1] * camera.k + camera.y;
+    if (sy < 0 || sy > vpSize.height) return [];
+    const out: Array<{ key: string; x: number; y: number }> = [];
+    for (const copy of visibleCopies) {
+      const sx = (pt[0] + copy * WORLD_PERIOD) * camera.k + camera.x;
+      if (sx >= -20 && sx <= vpSize.width + 20) {
+        out.push({ key: `gps@${copy}`, x: sx, y: sy });
+      }
+    }
+    return out;
+  }, [userLocation, camera, vpSize, visibleCopies]);
+
+  // Screen positions for pulsing focused item pin
+  const focusedPinPositions = useMemo(() => {
+    if (!focusedItemPin) return [];
+    const sy = focusedItemPin.mapY * camera.k + camera.y;
+    if (sy < 20 || sy > vpSize.height) return [];
+    const out: Array<{ key: string; x: number; y: number }> = [];
+    for (const copy of visibleCopies) {
+      const sx = (focusedItemPin.mapX + copy * WORLD_PERIOD) * camera.k + camera.x;
+      if (sx >= -20 && sx <= vpSize.width + 20) {
+        out.push({ key: `focus@${copy}`, x: sx, y: sy });
+      }
+    }
+    return out;
+  }, [focusedItemPin, camera, vpSize, visibleCopies]);
+
   return (
     <div className="map-tab-root">
       {/* Floating dark translucent top toolbar */}
@@ -914,8 +1148,8 @@ export const MapTab: React.FC = () => {
             }
           }}
         >
-          <Layers size={13} />
-          <span>{showAllChinaCities ? '地市:开' : '全国地市'}</span>
+          <Layers size={12} />
+          <span>地市</span>
         </button>
 
         <button
@@ -928,7 +1162,75 @@ export const MapTab: React.FC = () => {
           <Tag size={12} />
           <span>地名</span>
         </button>
+
+        <button
+          id="map-toggle-pois-btn"
+          type="button"
+          className={`map-quick-pill ${showPois ? 'active poi-active' : ''}`}
+          onClick={() => {
+            setShowPois((prev) => {
+              const next = !prev;
+              if (!next) setFocusedItemPin(null);
+              return next;
+            });
+          }}
+          title="在地图上叠加显示 8 大名录文物点位"
+        >
+          <MapPin size={12} />
+          <span>文物点</span>
+        </button>
+
+        <button
+          id="map-open-nearby-btn"
+          type="button"
+          className="map-quick-pill"
+          onClick={() => setNearbyOpen(true)}
+          title="查看附近的文化遗产"
+        >
+          <Compass size={12} />
+          <span>附近</span>
+        </button>
       </div>
+
+      {/* Slim floating POI category & status filter bar (visible when 文物点 layer is ON) */}
+      {showPois && (
+        <div className="map-poi-filterbar" role="toolbar" aria-label="文物点位筛选">
+          <button
+            type="button"
+            className={`map-poi-filter-chip ${poiStatusFilter === 'unchecked' ? 'active-status' : ''}`}
+            onClick={() =>
+              setPoiStatusFilter((prev) =>
+                prev === 'all' ? 'unchecked' : prev === 'unchecked' ? 'checked' : 'all'
+              )
+            }
+          >
+            {poiStatusFilter === 'all'
+              ? '状态:全部'
+              : poiStatusFilter === 'unchecked'
+                ? '只看未打'
+                : '只看已打'}
+          </button>
+
+          <button
+            type="button"
+            className={`map-poi-filter-chip ${poiListFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setPoiListFilter('all')}
+          >
+            全部名录
+          </button>
+
+          {HERITAGE_LISTS.map((meta) => (
+            <button
+              key={meta.id}
+              type="button"
+              className={`map-poi-filter-chip ${poiListFilter === meta.id ? `active theme-${meta.theme}` : ''}`}
+              onClick={() => setPoiListFilter(meta.id)}
+            >
+              {meta.shortName}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Floating zoom controls */}
       <div className={`map-zoom-controls ${selectedRegion ? 'with-sheet' : ''}`}>
@@ -1226,6 +1528,93 @@ export const MapTab: React.FC = () => {
             ))}
           </div>
         )}
+
+        {/* Clustered Heritage POI Markers Layer (60fps GPU-composited screen overlay) */}
+        {showPois && visiblePoiClusters.length > 0 && (
+          <div className="map-poi-layer" aria-label="文化遗产点位标记">
+            {visiblePoiClusters.map((c) => {
+              const allChecked = c.checkedCount > 0 && c.checkedCount === c.totalCount;
+              const partialChecked = c.checkedCount > 0 && c.checkedCount < c.totalCount;
+              const listMeta = LIST_META_MAP[c.primaryListId];
+              const themeClass = listMeta ? `theme-${listMeta.theme}` : 'theme-cinnabar';
+              const isSingleItem = c.totalCount === 1;
+              const isVenueStack = c.isSingleSpot && c.totalCount > 1;
+              const sizeClass =
+                c.totalCount >= 100
+                  ? 'size-lg'
+                  : c.totalCount >= 10
+                    ? 'size-md'
+                    : isSingleItem
+                      ? 'size-dot'
+                      : 'size-sm';
+
+              return (
+                <button
+                  key={c.key}
+                  type="button"
+                  className={`map-poi-pin ${sizeClass} ${themeClass} ${
+                    allChecked ? 'all-checked' : partialChecked ? 'partial-checked' : ''
+                  } ${isVenueStack ? 'venue-stack' : ''}`}
+                  style={{
+                    transform: `translate3d(${c.sx}px, ${c.sy}px, 0) translate(-50%, -50%)`,
+                  }}
+                  title={
+                    isSingleItem
+                      ? c.label
+                      : `${c.label}（${c.totalCount} 项，已打 ${c.checkedCount}）`
+                  }
+                  aria-label={
+                    isSingleItem
+                      ? c.label
+                      : `${c.label}，共 ${c.totalCount} 项名录`
+                  }
+                  onClick={(e) => handlePoiClusterTap(c, e)}
+                >
+                  {isSingleItem ? (
+                    <span className="map-poi-dot-core" />
+                  ) : (
+                    <span className="map-poi-count">
+                      {c.totalCount > 999 ? '999+' : c.totalCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Pulsing Focused Heritage Item Callout */}
+        {focusedPinPositions.length > 0 && focusedItemPin && (
+          <div className="map-poi-focus-layer" aria-hidden="true">
+            {focusedPinPositions.map((p) => (
+              <div
+                key={p.key}
+                className="map-poi-focus-callout"
+                style={{
+                  transform: `translate3d(${p.x}px, ${p.y}px, 0) translate(-50%, -100%)`,
+                }}
+              >
+                <span className="map-poi-focus-pill">{focusedItemPin.name}</span>
+                <span className="map-poi-focus-pulse" />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* User GPS Location Pulsing Blue Dot */}
+        {userDotPositions.length > 0 && (
+          <div className="map-gps-layer" aria-hidden="true">
+            {userDotPositions.map((p) => (
+              <div
+                key={p.key}
+                className="map-gps-dot"
+                style={{
+                  transform: `translate3d(${p.x}px, ${p.y}px, 0) translate(-50%, -50%)`,
+                }}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Bottom Interactive Region Sheet */}
@@ -1274,6 +1663,41 @@ export const MapTab: React.FC = () => {
         }}
         onOpenItemDetail={openItemDetail}
         onClose={() => setHeritageModalOpen(false)}
+      />
+
+      {/* POI Spot / Same-Venue Drawer */}
+      <PoiSpotModal
+        cluster={activePoiCluster}
+        checkins={checkins}
+        postsByItemId={postsByItemId}
+        onToggleCheckin={async (itemId) => {
+          const wasChecked = Boolean(checkins[itemId]);
+          await toggleCheckin(itemId);
+          showToast(wasChecked ? '已取消该项打卡' : '已点亮打卡印记');
+        }}
+        onOpenItemDetail={openItemDetail}
+        onClose={() => setActivePoiCluster(null)}
+      />
+
+      {/* Nearby Heritage Discovery Modal */}
+      <NearbyHeritageModal
+        open={nearbyOpen}
+        allItems={allItems}
+        checkins={checkins}
+        postsByItemId={postsByItemId}
+        userLocation={userLocation}
+        mapCenter={currentMapCenter}
+        locating={locatingGps}
+        locateError={locateError}
+        onRequestGps={handleRequestGps}
+        onLocateItem={handleLocateHeritageItem}
+        onToggleCheckin={async (itemId) => {
+          const wasChecked = Boolean(checkins[itemId]);
+          await toggleCheckin(itemId);
+          showToast(wasChecked ? '已取消该项打卡' : '已点亮打卡印记');
+        }}
+        onOpenItemDetail={openItemDetail}
+        onClose={() => setNearbyOpen(false)}
       />
 
       {/* Search Modal */}

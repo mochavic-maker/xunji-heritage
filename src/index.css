@@ -1726,27 +1726,38 @@ img {
 .map-quickbar {
   position: absolute;
   top: calc(64px + var(--safe-top));
-  left: 12px;
+  left: 10px;
+  right: 10px;
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px;
+}
+
+.map-quickbar::-webkit-scrollbar {
+  display: none;
 }
 
 .map-quick-pill {
-  height: 30px;
-  padding: 0 11px;
+  height: 29px;
+  padding: 0 8.5px;
   border-radius: var(--radius-pill);
   background: rgba(15, 29, 44, 0.72);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(255, 255, 255, 0.18);
   color: #F8FAFC;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  flex-shrink: 0;
+  white-space: nowrap;
   box-shadow: 0 4px 12px rgba(9, 21, 34, 0.24);
   transition: background 0.15s ease, transform 0.12s ease;
 }
@@ -1760,6 +1771,10 @@ img {
   border-color: rgba(255, 255, 255, 0.35);
   color: #FFFFFF;
   font-weight: 600;
+}
+
+.map-quick-pill.active.poi-active {
+  background: var(--cinnabar);
 }
 
 /* Floating Zoom Controls */
@@ -2695,3 +2710,408 @@ img {
 
 
 
+
+/* ============================================================
+   Heritage POI Overlay, Clustering, Nearby Modal & Geo Bar
+   ============================================================ */
+
+.map-poi-filterbar {
+  position: absolute;
+  top: calc(100px + var(--safe-top));
+  left: 12px;
+  right: 12px;
+  z-index: 19;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px;
+}
+
+.map-poi-filterbar::-webkit-scrollbar {
+  display: none;
+}
+
+.map-poi-filter-chip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: rgba(15, 29, 44, 0.68);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(248, 250, 252, 0.92);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.map-poi-filter-chip:active {
+  transform: scale(0.94);
+}
+
+.map-poi-filter-chip.active {
+  background: #FFFFFF;
+  color: #0F172A;
+  border-color: #FFFFFF;
+  font-weight: 600;
+}
+
+.map-poi-filter-chip.active-status {
+  background: #F59E0B;
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.4);
+  font-weight: 600;
+}
+
+.map-poi-filter-chip.active.theme-jade { background: var(--jade); color: #FFFFFF; border-color: rgba(255,255,255,0.35); }
+.map-poi-filter-chip.active.theme-bronze { background: var(--bronze); color: #FFFFFF; border-color: rgba(255,255,255,0.35); }
+.map-poi-filter-chip.active.theme-cinnabar { background: var(--cinnabar); color: #FFFFFF; border-color: rgba(255,255,255,0.35); }
+.map-poi-filter-chip.active.theme-celadon { background: var(--celadon); color: #FFFFFF; border-color: rgba(255,255,255,0.35); }
+.map-poi-filter-chip.active.theme-indigo { background: var(--indigo); color: #FFFFFF; border-color: rgba(255,255,255,0.35); }
+.map-poi-filter-chip.active.theme-plum { background: var(--plum); color: #FFFFFF; border-color: rgba(255,255,255,0.35); }
+.map-poi-filter-chip.active.theme-slate { background: var(--slate); color: #FFFFFF; border-color: rgba(255,255,255,0.35); }
+.map-poi-filter-chip.active.theme-ochre { background: var(--ochre); color: #FFFFFF; border-color: rgba(255,255,255,0.35); }
+
+/* POI Pin & Cluster Overlay Layer */
+.map-poi-layer,
+.map-poi-focus-layer,
+.map-gps-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 11;
+}
+
+.map-poi-focus-layer {
+  z-index: 13;
+}
+
+.map-gps-layer {
+  z-index: 12;
+}
+
+.map-poi-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  border: 1.75px solid rgba(255, 255, 255, 0.96);
+  box-shadow: 0 2px 7px rgba(15, 23, 42, 0.34);
+  cursor: pointer;
+  will-change: transform;
+  padding: 0;
+  transition: box-shadow 0.14s ease;
+}
+
+.map-poi-pin:active {
+  box-shadow: 0 0 0 5px rgba(184, 59, 42, 0.28);
+}
+
+/* Single item dot */
+.map-poi-pin.size-dot {
+  width: 14px;
+  height: 14px;
+  background: var(--cinnabar);
+}
+
+.map-poi-dot-core {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+/* Small cluster (2-9) */
+.map-poi-pin.size-sm {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  background: rgba(24, 38, 56, 0.9);
+}
+
+/* Medium cluster (10-99) */
+.map-poi-pin.size-md {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 11px;
+  background: rgba(20, 34, 52, 0.92);
+}
+
+/* Large cluster (100+) */
+.map-poi-pin.size-lg {
+  min-width: 31px;
+  height: 31px;
+  padding: 0 6px;
+  font-size: 11px;
+  background: rgba(15, 23, 42, 0.94);
+}
+
+/* List thematic colors for single items & same-venue stacks */
+.map-poi-pin.size-dot.theme-jade,
+.map-poi-pin.venue-stack.theme-jade { background: var(--jade); }
+.map-poi-pin.size-dot.theme-bronze,
+.map-poi-pin.venue-stack.theme-bronze { background: var(--bronze); }
+.map-poi-pin.size-dot.theme-cinnabar,
+.map-poi-pin.venue-stack.theme-cinnabar { background: var(--cinnabar); }
+.map-poi-pin.size-dot.theme-celadon,
+.map-poi-pin.venue-stack.theme-celadon { background: var(--celadon); }
+.map-poi-pin.size-dot.theme-indigo,
+.map-poi-pin.venue-stack.theme-indigo { background: var(--indigo); }
+.map-poi-pin.size-dot.theme-plum,
+.map-poi-pin.venue-stack.theme-plum { background: var(--plum); }
+.map-poi-pin.size-dot.theme-slate,
+.map-poi-pin.venue-stack.theme-slate { background: var(--slate); }
+.map-poi-pin.size-dot.theme-ochre,
+.map-poi-pin.venue-stack.theme-ochre { background: var(--ochre); }
+
+/* Venue stack pill styling (museum/temple with multiple items at exact same spot) */
+.map-poi-pin.venue-stack {
+  border-radius: 7px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.4);
+}
+
+/* Check-in visual status ring */
+.map-poi-pin.partial-checked {
+  border-color: #FCD34D;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.35), 0 2px 8px rgba(15, 23, 42, 0.36);
+}
+
+.map-poi-pin.all-checked {
+  background: var(--cinnabar) !important;
+  border-color: #FFFFFF;
+  box-shadow: 0 0 0 2px rgba(184, 59, 42, 0.35), 0 2px 8px rgba(184, 59, 42, 0.45);
+}
+
+/* Pulsing callout when jumping directly to a heritage item */
+.map-poi-focus-callout {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 10px;
+}
+
+.map-poi-focus-pill {
+  background: #0F172A;
+  color: #FFFFFF;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.38);
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  margin-bottom: 5px;
+}
+
+.map-poi-focus-pulse {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2.5px solid var(--cinnabar);
+  background: rgba(184, 59, 42, 0.22);
+  animation: xunjiPoiPulse 1.5s ease-out infinite;
+}
+
+@keyframes xunjiPoiPulse {
+  0% { transform: scale(0.75); opacity: 1; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+
+/* User GPS blue dot */
+.map-gps-dot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #2563EB;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.25), 0 2px 6px rgba(15, 23, 42, 0.3);
+}
+
+/* POI Spot & Nearby Modal UI */
+.map-poi-modal-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--cinnabar-soft);
+  color: var(--cinnabar);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.map-poi-modal-icon.nearby {
+  background: rgba(37, 99, 235, 0.12);
+  color: #2563EB;
+}
+
+.map-poi-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.map-poi-coord-text {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-poi-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-poi-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.map-poi-nav-btn:active {
+  background: var(--bg-muted);
+}
+
+.map-nearby-anchor-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.map-nearby-anchor-btn {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.map-nearby-anchor-btn.active {
+  background: var(--ink-primary);
+  color: #FFFFFF;
+  border-color: var(--ink-primary);
+}
+
+.map-nearby-error {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--cinnabar);
+}
+
+.map-nearby-dist-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: #2563EB;
+  background: rgba(37, 99, 235, 0.1);
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.map-nearby-row-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.map-nearby-mini-btn {
+  width: 30px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.map-nearby-mini-btn:active {
+  background: var(--bg-muted);
+  color: var(--cinnabar);
+}
+
+/* ItemDetailSheet geo locate & nav bar */
+.detail-geo-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.detail-geo-btn {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+.detail-geo-btn.primary {
+  flex: 1;
+  background: rgba(37, 99, 235, 0.08);
+  border-color: rgba(37, 99, 235, 0.24);
+  color: #1D4ED8;
+}
+
+.detail-geo-prec {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 500;
+  opacity: 0.78;
+  margin-left: 2px;
+}

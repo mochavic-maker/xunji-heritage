@@ -59,6 +59,9 @@ interface AppContextValue {
   selectedItemId: string | null;
   openItemDetail: (itemId: string) => void;
   closeItemDetail: () => void;
+  pendingMapItemId: string | null;
+  locateItemOnMap: (itemId: string) => void;
+  clearPendingMapItem: () => void;
   composerState: ComposerLaunchState | null;
   openComposer: (opts?: ComposerLaunchState) => void;
   closeComposer: () => void;
@@ -85,6 +88,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [pendingMapItemId, setPendingMapItemId] = useState<string | null>(null);
   const [composerState, setComposerState] = useState<ComposerLaunchState | null>(null);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -205,6 +209,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedItemId(null);
   }, []);
 
+  const locateItemOnMap = useCallback((itemId: string) => {
+    setSelectedItemId(null);
+    setPendingMapItemId(itemId);
+    setActiveTab('map');
+  }, []);
+
+  const clearPendingMapItem = useCallback(() => {
+    setPendingMapItemId(null);
+  }, []);
+
   const openComposer = useCallback((opts: ComposerLaunchState = {}) => {
     setComposerState(opts);
   }, []);
@@ -242,6 +256,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     selectedItemId,
     openItemDetail,
     closeItemDetail,
+    pendingMapItemId,
+    locateItemOnMap,
+    clearPendingMapItem,
     composerState,
     openComposer,
     closeComposer,

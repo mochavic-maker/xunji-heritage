@@ -1,7 +1,8 @@
 import React from 'react';
-import { Check, PenLine, X } from 'lucide-react';
+import { Check, MapPin, Navigation, PenLine, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { LIST_META_MAP } from '../data/listRegistry';
+import { buildNavigationUrls, getPrecisionLabel } from '../lib/geo';
 import { PostCard } from './PostCard';
 
 export const ItemDetailSheet: React.FC = () => {
@@ -11,6 +12,7 @@ export const ItemDetailSheet: React.FC = () => {
     checkins,
     postsByItemId,
     closeItemDetail,
+    locateItemOnMap,
     toggleCheckin,
     openComposer,
     showToast,
@@ -125,6 +127,42 @@ export const ItemDetailSheet: React.FC = () => {
                 {checkin?.source === 'post' ? '（由关联动态自动点亮）' : ''}
               </div>
             )}
+
+            {typeof item.lat === 'number' && typeof item.lng === 'number' && (() => {
+              const { amapUrl, appleMapsUrl } = buildNavigationUrls(item.lat, item.lng, item.venue || item.name);
+              return (
+                <div className="detail-geo-bar">
+                  <button
+                    id="detail-locate-map-btn"
+                    type="button"
+                    className="detail-geo-btn primary"
+                    onClick={() => locateItemOnMap(item.id)}
+                  >
+                    <MapPin size={14} />
+                    <span>在地图定位</span>
+                    <em className="detail-geo-prec">{getPrecisionLabel(item.coordPrecision)}</em>
+                  </button>
+                  <a
+                    href={amapUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="detail-geo-btn"
+                  >
+                    <Navigation size={13} />
+                    <span>高德</span>
+                  </a>
+                  <a
+                    href={appleMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="detail-geo-btn"
+                  >
+                    <Navigation size={13} />
+                    <span>Apple</span>
+                  </a>
+                </div>
+              );
+            })()}
 
             <div className="detail-action-row">
               <button
