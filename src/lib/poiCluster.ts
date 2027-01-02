@@ -125,26 +125,62 @@ export function buildSupersededShengbaoSet(allItems: HeritageItem[]): Set<string
 }
 
 /**
- * Group all heritage items with valid coordinates into deduplicated physical spots
- * (~50m grid bucket so same-museum items like 故宫博物院 / 中国国家博物馆 / 台北故宫 stack cleanly into one venue pin).
+ * Group all heritage items with valid coordinates (including all sub-points of serial /
+ * multi-location sites like 明清故宫, 明清皇家陵寝, 中国大运河, 丝绸之路) into deduplicated
+ * physical spots (~50m grid bucket so same-museum items stack cleanly into one venue pin).
  * Runs once when `allItems` loads.
  */
 export function buildProjectedPoiSpots(allItems: HeritageItem[]): ProjectedPoiSpot[] {
-  const buckets = new Map<string, { items: HeritageItem[]; sumLat: number; sumLng: number }>();
+  const buckets = new Map<
+    string,
+    {
+      items: HeritageItem[];
+      itemIds: Set<string>;
+      subLabelById: Map<string, string>;
+      sumLat: number;
+      sumLng: number;
+      coordCount: number;
+    }
+  >();
 
-  for (const item of allItems) {
-    if (typeof item.lat !== 'number' || typeof item.lng !== 'number') continue;
-    const latKey = Math.round(item.lat * 2000);
-    const lngKey = Math.round(item.lng * 2000);
+  const addPoint = (item: HeritageItem, lat: number, lng: number, subName?: string) => {
+    const latKey = Math.round(lat * 2000);
+    const lngKey = Math.round(lng * 2000);
     const key = `${latKey}:${lngKey}`;
     let b = buckets.get(key);
     if (!b) {
-      b = { items: [], sumLat: 0, sumLng: 0 };
+      b = {
+        items: [],
+        itemIds: new Set<string>(),
+        subLabelById: new Map<string, string>(),
+        sumLat: 0,
+        sumLng: 0,
+        coordCount: 0,
+      };
       buckets.set(key, b);
     }
-    b.items.push(item);
-    b.sumLat += item.lat;
-    b.sumLng += item.lng;
+    if (!b.itemIds.has(item.id)) {
+      b.itemIds.add(item.id);
+      b.items.push(item);
+    }
+    if (subName && !b.subLabelById.has(item.id)) {
+      b.subLabelById.set(item.id, subName);
+    }
+    b.sumLat += lat;
+    b.sumLng += lng;
+    b.coordCount += 1;
+  };
+
+  for (const item of allItems) {
+    if (item.points && item.points.length > 0) {
+      for (const pt of item.points) {
+        if (typeof pt.lat === 'number' && typeof pt.lng === 'number') {
+          addPoint(item, pt.lat, pt.lng, pt.name);
+        }
+      }
+    } else if (typeof item.lat === 'number' && typeof item.lng === 'number') {
+      addPoint(item, item.lat, item.lng);
+    }
   }
 
   const spots: ProjectedPoiSpot[] = [];
@@ -157,8 +193,8 @@ export function buildProjectedPoiSpots(allItems: HeritageItem[]): ProjectedPoiSp
     }
 
     const count = b.items.length;
-    const lat = b.sumLat / count;
-    const lng = b.sumLng / count;
+    const lat = b.sumLat / b.coordCount;
+    const lng = b.sumLng / b.coordCount;
     const first = b.items[0];
     const proj = projectGeoPoint(lat, lng, first.regionIds);
     if (!proj) continue;
@@ -175,8 +211,9 @@ export function buildProjectedPoiSpots(allItems: HeritageItem[]): ProjectedPoiSp
       }
     }
 
-    // Pick cleanest scenic-spot / museum label (NEVER fall back to administrative district like 海淀区!)
-    let label = first.name;
+    // Pick cleanest scenic-spot / museum / sub-site label (NEVER fall back to administrative district!)
+    const firstSub = b.subLabelById.get(first.id);
+    let label = firstSub || first.name;
     if (count > 1) {
       const venueCounts = new Map<string, number>();
       for (const it of b.items) {
@@ -195,7 +232,7 @@ export function buildProjectedPoiSpots(allItems: HeritageItem[]): ProjectedPoiSp
         }
         label = bestVenue;
       } else {
-        label = first.name;
+        label = firstSub || first.name;
       }
     }
 
@@ -363,16 +400,16 @@ export function clusterVisiblePois(params: ClusterViewportParams): RenderedPoiCl
       primaryListId = firstItem.listId;
     }
 
-    // Determine scenic spot label cleanly (always actual site/venue name, never a district)
-    let label = firstItem.name;
+    // Determine scenic spot label cleanly (always actual site/sub-site/venue name, never a district)
+    let label = acc.firstSpot.label || firstItem.name;
     if (acc.spotCount === 1) {
       if (acc.items.length === 1) {
-        label = firstItem.name;
+        label = acc.firstSpot.label || firstItem.name;
       } else {
         label = firstItem.venue || acc.firstSpot.label || firstItem.name;
       }
     } else {
-      const leadName = firstItem.venue || firstItem.name;
+      const leadName = firstItem.venue || acc.firstSpot.label || firstItem.name;
       label = `${leadName} 等 ${acc.spotCount} 处`;
     }
 

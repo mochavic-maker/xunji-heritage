@@ -335,7 +335,7 @@ interface NearbyHeritageModalProps {
   locating: boolean;
   locateError: string | null;
   onRequestGps: () => void;
-  onLocateItem: (item: HeritageItem) => void;
+  onLocateItem: (item: HeritageItem, point?: import('../types/heritage').HeritagePoint) => void;
   onToggleCheckin: (itemId: string) => Promise<void>;
   onOpenItemDetail: (itemId: string) => void;
   onClose: () => void;
@@ -388,7 +388,11 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
 
   const nearbyRows = useMemo(() => {
     if (!open) return [];
-    const results: Array<{ item: HeritageItem; distKm: number }> = [];
+    const results: Array<{
+      item: HeritageItem;
+      distKm: number;
+      nearestPoint?: import('../types/heritage').HeritagePoint;
+    }> = [];
     const { lat: aLat, lng: aLng } = activeAnchor;
     const dedupShengbao = listFilter === 'all' && Boolean(supersededIds && supersededIds.size > 0);
 
@@ -397,10 +401,29 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
 
     for (let i = 0; i < allItems.length; i++) {
       const item = allItems[i];
-      if (typeof item.lat !== 'number' || typeof item.lng !== 'number') continue;
       if (listFilter !== 'all' && item.listId !== listFilter) continue;
       if (dedupShengbao && item.listId === 'shengbao' && supersededIds!.has(item.id)) continue;
       if (uncheckedOnly && checkins[item.id]) continue;
+
+      if (item.points && item.points.length > 0) {
+        let bestDist = Infinity;
+        let bestPt: import('../types/heritage').HeritagePoint | undefined;
+        for (let p = 0; p < item.points.length; p++) {
+          const pt = item.points[p];
+          if (Math.abs(pt.lat - aLat) > latDegLimit) continue;
+          const d = haversineKm(aLat, aLng, pt.lat, pt.lng);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPt = pt;
+          }
+        }
+        if (bestPt && bestDist <= radiusKm) {
+          results.push({ item, distKm: bestDist, nearestPoint: bestPt });
+        }
+        continue;
+      }
+
+      if (typeof item.lat !== 'number' || typeof item.lng !== 'number') continue;
       if (Math.abs(item.lat - aLat) > latDegLimit) continue;
 
       const distKm = haversineKm(aLat, aLng, item.lat, item.lng);
@@ -551,15 +574,14 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
             </div>
           ) : (
             <div className="heritage-list-stack">
-              {visibleRows.map(({ item, distKm }) => {
+              {visibleRows.map(({ item, distKm, nearestPoint }) => {
                 const isChecked = Boolean(checkins[item.id]);
                 const listMeta = LIST_META_MAP[item.listId];
                 const boundLinks = weiboLinksByItemId[item.id] || [];
-                const { amapUrl } = buildNavigationUrls(
-                  item.lat!,
-                  item.lng!,
-                  item.venue || item.name
-                );
+                const targetLat = nearestPoint ? nearestPoint.lat : item.lat!;
+                const targetLng = nearestPoint ? nearestPoint.lng : item.lng!;
+                const targetLabel = nearestPoint?.name || item.venue || item.name;
+                const { amapUrl } = buildNavigationUrls(targetLat, targetLng, targetLabel);
 
                 return (
                   <div key={item.id} className={`heritage-row ${isChecked ? 'checked' : ''}`}>
@@ -596,6 +618,9 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
                             {listMeta.shortName}
                           </span>
                         )}
+                        {nearestPoint?.name && nearestPoint.name !== item.name && (
+                          <span className="meta-tag">{nearestPoint.name}</span>
+                        )}
                         <span className="meta-tag">{getPrecisionLabel(item.coordPrecision)}</span>
                         {item.location && <span className="meta-tag">{item.location}</span>}
                       </div>
@@ -606,9 +631,9 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
                         type="button"
                         className="map-nearby-mini-btn"
                         title="在地图上定位"
-                        aria-label={`在地图上定位 ${item.name}`}
+                        aria-label={`在地图上定位 ${targetLabel}`}
                         onClick={() => {
-                          onLocateItem(item);
+                          onLocateItem(item, nearestPoint);
                           onClose();
                         }}
                       >
@@ -620,7 +645,7 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
                         rel="noopener noreferrer"
                         className="map-nearby-mini-btn"
                         title="高德地图导航"
-                        aria-label={`导航前往 ${item.name}`}
+                        aria-label={`导航前往 ${targetLabel}`}
                       >
                         <Navigation size={13} />
                       </a>

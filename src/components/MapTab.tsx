@@ -36,7 +36,7 @@ import {
   clusterVisiblePois,
   type RenderedPoiCluster,
 } from '../lib/poiCluster';
-import type { HeritageItem, MapMarkStatus } from '../types/heritage';
+import type { HeritageItem, HeritagePoint, MapMarkStatus } from '../types/heritage';
 import {
   getEffectiveStatus,
   MapSearchModal,
@@ -128,7 +128,7 @@ export const MapTab: React.FC = () => {
     weiboLinksByItemId,
     toggleCheckin,
     openItemDetail,
-    pendingMapItemId,
+    pendingMapTarget,
     clearPendingMapItem,
     mapMarks,
     setMapMark,
@@ -1078,12 +1078,15 @@ export const MapTab: React.FC = () => {
   );
 
   const handleLocateHeritageItem = useCallback(
-    (item: HeritageItem) => {
-      if (typeof item.lat !== 'number' || typeof item.lng !== 'number') {
+    (item: HeritageItem, targetPoint?: HeritagePoint) => {
+      const targetLat = targetPoint ? targetPoint.lat : item.lat;
+      const targetLng = targetPoint ? targetPoint.lng : item.lng;
+      const targetLabel = targetPoint?.name || item.name;
+      if (typeof targetLat !== 'number' || typeof targetLng !== 'number') {
         showToast('该条目暂未收录地理坐标');
         return;
       }
-      const pt = projectGeoPoint(item.lat, item.lng, item.regionIds);
+      const pt = projectGeoPoint(targetLat, targetLng, item.regionIds);
       if (!pt) return;
 
       setShowPois(true);
@@ -1115,22 +1118,22 @@ export const MapTab: React.FC = () => {
         }
       }
 
-      setFocusedItemPin({ id: item.id, name: item.name, mapX: pt[0], mapY: pt[1] });
+      setFocusedItemPin({ id: item.id, name: targetLabel, mapX: pt[0], mapY: pt[1] });
       flyToPoint(pt[0], pt[1], item.coordPrecision === 'region' ? 14 : 36);
-      showToast(`已定位至「${item.name}」`);
+      showToast(`已定位至「${targetLabel}」`);
     },
     [bundle, admin1Store, poiListFilter, flyToPoint, showToast]
   );
 
   // Consume cross-tab "locate item on map" trigger from ItemDetailSheet
   useEffect(() => {
-    if (!pendingMapItemId || !bundle) return;
-    const item = itemsById[pendingMapItemId];
+    if (!pendingMapTarget || !bundle) return;
+    const item = itemsById[pendingMapTarget.itemId];
     if (item) {
-      handleLocateHeritageItem(item);
+      handleLocateHeritageItem(item, pendingMapTarget.point);
     }
     clearPendingMapItem();
-  }, [pendingMapItemId, bundle, itemsById, handleLocateHeritageItem, clearPendingMapItem]);
+  }, [pendingMapTarget, bundle, itemsById, handleLocateHeritageItem, clearPendingMapItem]);
 
   const handlePoiClusterTap = useCallback(
     (cluster: RenderedPoiCluster, e: React.MouseEvent) => {

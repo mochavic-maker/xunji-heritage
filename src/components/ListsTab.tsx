@@ -102,9 +102,20 @@ export const ListsTab: React.FC = () => {
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     const terms = q ? q.split(/\s+/).filter(Boolean) : [];
+    const g1Short = g1
+      ? g1.replace(/(省|市|回族自治区|壮族自治区|维吾尔自治区|自治区|特别行政区)$/, '')
+      : '';
 
     return activeItems.filter((item) => {
-      if (g1 && item.group1 !== g1) return false;
+      if (g1 && item.group1 !== g1) {
+        const isMultiProvHit =
+          activeListId === 'guobao' &&
+          Boolean(item.points && item.points.length > 1) &&
+          g1Short.length >= 2 &&
+          (item._haystack.includes(g1.toLowerCase()) ||
+            item._haystack.includes(g1Short.toLowerCase()));
+        if (!isMultiProvHit) return false;
+      }
       if (g2 && item.group2 !== g2) return false;
       if (g3 && item.group3 !== g3) return false;
       if (statusFilter === 'checked' && !checkins[item.id]) return false;
@@ -112,7 +123,7 @@ export const ListsTab: React.FC = () => {
       if (terms.length > 0 && !terms.every((t) => item._haystack.includes(t))) return false;
       return true;
     });
-  }, [activeItems, query, g1, g2, g3, statusFilter, checkins]);
+  }, [activeItems, activeListId, query, g1, g2, g3, statusFilter, checkins]);
 
   const displayedItems = useMemo(
     () => filteredItems.slice(0, visibleCount),

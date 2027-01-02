@@ -13,12 +13,18 @@ import {
 import type {
   CheckinRecord,
   HeritageItem,
+  HeritagePoint,
   MapMarkRecord,
   MapMarkStatus,
   WeiboLinkRecord,
 } from '../types/heritage';
 
 export type ActiveTab = 'feed' | 'lists' | 'map';
+
+export interface PendingMapTarget {
+  itemId: string;
+  point?: HeritagePoint;
+}
 
 interface AppContextValue {
   // Heritage datasets
@@ -48,8 +54,8 @@ interface AppContextValue {
   selectedItemId: string | null;
   openItemDetail: (itemId: string) => void;
   closeItemDetail: () => void;
-  pendingMapItemId: string | null;
-  locateItemOnMap: (itemId: string) => void;
+  pendingMapTarget: PendingMapTarget | null;
+  locateItemOnMap: (itemId: string, point?: HeritagePoint) => void;
   clearPendingMapItem: () => void;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
@@ -73,7 +79,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [pendingMapItemId, setPendingMapItemId] = useState<string | null>(null);
+  const [pendingMapTarget, setPendingMapTarget] = useState<PendingMapTarget | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [weiboBindOpen, setWeiboBindOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -188,14 +194,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedItemId(null);
   }, []);
 
-  const locateItemOnMap = useCallback((itemId: string) => {
+  const locateItemOnMap = useCallback((itemId: string, point?: HeritagePoint) => {
     setSelectedItemId(null);
-    setPendingMapItemId(itemId);
+    setPendingMapTarget({ itemId, point });
     setActiveTab('map');
   }, []);
 
   const clearPendingMapItem = useCallback(() => {
-    setPendingMapItemId(null);
+    setPendingMapTarget(null);
   }, []);
 
   const value: AppContextValue = {
@@ -219,7 +225,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     selectedItemId,
     openItemDetail,
     closeItemDetail,
-    pendingMapItemId,
+    pendingMapTarget,
     locateItemOnMap,
     clearPendingMapItem,
     settingsOpen,

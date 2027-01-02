@@ -14,6 +14,13 @@ export interface HeritageListMeta {
   };
 }
 
+export interface HeritagePoint {
+  /** Sub-site / component name (e.g. "北京故宫", "沈阳故宫", "明十三陵") */
+  name?: string;
+  lat: number;
+  lng: number;
+}
+
 export interface RawHeritageItem {
   id: string;
   name: string;
@@ -29,10 +36,12 @@ export interface RawHeritageItem {
   searchText?: string;
   /** Pre-computed leaf administrative region IDs matching the vector map (e.g. "cn:110101", "adm1:JP-29", "world:250") */
   regionIds?: string[];
-  /** WGS-84 latitude */
+  /** WGS-84 latitude (primary / canonical point) */
   lat?: number;
-  /** WGS-84 longitude */
+  /** WGS-84 longitude (primary / canonical point) */
   lng?: number;
+  /** Multiple WGS-84 component coordinates for serial / cross-region heritage items */
+  points?: HeritagePoint[];
   /** Coordinate accuracy level: exact monument/site, museum/temple venue, or admin region centroid */
   coordPrecision?: 'exact' | 'venue' | 'region';
   /** Museum, temple, or custody institution name for same-venue grouping on the map */

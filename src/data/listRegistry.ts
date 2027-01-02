@@ -182,6 +182,7 @@ function hydrateItems(listId: string, raw: RawHeritageItem[]): HeritageItem[] {
       r.location,
       r.eraOrYear,
       r.searchText,
+      r.points?.map((p) => p.name).filter(Boolean).join(' '),
     ]
       .filter(Boolean)
       .join(' ')

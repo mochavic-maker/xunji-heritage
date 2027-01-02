@@ -24,11 +24,13 @@ export const ItemDetailSheet: React.FC = () => {
   const [noteInput, setNoteInput] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [selectedPointIdx, setSelectedPointIdx] = useState(0);
 
   useEffect(() => {
     setUrlInput('');
     setNoteInput('');
     setUrlError(null);
+    setSelectedPointIdx(0);
   }, [selectedItemId]);
 
   if (!selectedItemId) return null;
@@ -210,42 +212,68 @@ export const ItemDetailSheet: React.FC = () => {
             )}
 
             {typeof item.lat === 'number' && typeof item.lng === 'number' && (() => {
+              const pts = item.points && item.points.length > 1 ? item.points : null;
+              const activePt = pts ? pts[Math.min(selectedPointIdx, pts.length - 1)] : undefined;
+              const targetLat = activePt ? activePt.lat : item.lat;
+              const targetLng = activePt ? activePt.lng : item.lng;
+              const targetLabel = activePt?.name || item.venue || item.name;
               const { amapUrl, appleMapsUrl } = buildNavigationUrls(
-                item.lat,
-                item.lng,
-                item.venue || item.name
+                targetLat,
+                targetLng,
+                targetLabel
               );
               return (
-                <div className="detail-geo-bar">
-                  <button
-                    id="detail-locate-map-btn"
-                    type="button"
-                    className="detail-geo-btn primary"
-                    onClick={() => locateItemOnMap(item.id)}
-                  >
-                    <MapPin size={14} />
-                    <span>在地图定位</span>
-                    <em className="detail-geo-prec">{getPrecisionLabel(item.coordPrecision)}</em>
-                  </button>
-                  <a
-                    href={amapUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="detail-geo-btn"
-                  >
-                    <Navigation size={13} />
-                    <span>高德</span>
-                  </a>
-                  <a
-                    href={appleMapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="detail-geo-btn"
-                  >
-                    <Navigation size={13} />
-                    <span>Apple</span>
-                  </a>
-                </div>
+                <>
+                  {pts && (
+                    <div className="detail-multipoint-box">
+                      <div className="detail-multipoint-label">
+                        多处遗产点位（共 {pts.length} 处，点选切换定位/导航）
+                      </div>
+                      <div className="detail-multipoint-chips">
+                        {pts.map((pt, idx) => (
+                          <button
+                            key={`${pt.lat}-${pt.lng}-${idx}`}
+                            type="button"
+                            className={`detail-multipoint-chip ${idx === selectedPointIdx ? 'active' : ''}`}
+                            onClick={() => setSelectedPointIdx(idx)}
+                          >
+                            {pt.name || `点位 ${idx + 1}`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="detail-geo-bar">
+                    <button
+                      id="detail-locate-map-btn"
+                      type="button"
+                      className="detail-geo-btn primary"
+                      onClick={() => locateItemOnMap(item.id, activePt)}
+                    >
+                      <MapPin size={14} />
+                      <span>{activePt?.name ? `定位：${activePt.name.slice(0, 10)}` : '在地图定位'}</span>
+                      <em className="detail-geo-prec">{getPrecisionLabel(item.coordPrecision)}</em>
+                    </button>
+                    <a
+                      href={amapUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="detail-geo-btn"
+                    >
+                      <Navigation size={13} />
+                      <span>高德</span>
+                    </a>
+                    <a
+                      href={appleMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="detail-geo-btn"
+                    >
+                      <Navigation size={13} />
+                      <span>Apple</span>
+                    </a>
+                  </div>
+                </>
               );
             })()}
 
