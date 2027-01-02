@@ -1,8 +1,17 @@
 import JSZip from 'jszip';
-import type { CheckinRecord, MapMarkRecord, WeiboLinkRecord } from '../types/heritage';
+import type {
+  CheckinRecord,
+  CheckinVisitRecord,
+  CompanionRecord,
+  MapMarkRecord,
+  WeiboLinkRecord,
+} from '../types/heritage';
+import { getSoloColor, setSoloColorStorage } from './companions';
 import {
   getAllCheckins,
+  getAllCompanions,
   getAllMapMarks,
+  getAllVisits,
   getAllWeiboLinks,
   mergeImportedData,
   replaceAllData,
@@ -10,17 +19,22 @@ import {
 
 interface BackupManifest {
   app: 'xunji-heritage';
-  version: 1 | 2 | 3;
+  version: 1 | 2 | 3 | 4;
   exportedAt: string;
   weiboLinks?: WeiboLinkRecord[];
   checkins: CheckinRecord[];
+  visits?: CheckinVisitRecord[];
+  companions?: CompanionRecord[];
+  soloColor?: string;
   mapMarks?: MapMarkRecord[];
 }
 
 export async function exportFullBackupZip(): Promise<{ filename: string; blob: Blob }> {
-  const [weiboLinks, checkinsMap, mapMarksMap] = await Promise.all([
+  const [weiboLinks, checkinsMap, visits, companions, mapMarksMap] = await Promise.all([
     getAllWeiboLinks(),
     getAllCheckins(),
+    getAllVisits(),
+    getAllCompanions(),
     getAllMapMarks(),
   ]);
   const checkins = Object.values(checkinsMap);
@@ -29,10 +43,13 @@ export async function exportFullBackupZip(): Promise<{ filename: string; blob: B
   const zip = new JSZip();
   const manifest: BackupManifest = {
     app: 'xunji-heritage',
-    version: 3,
+    version: 4,
     exportedAt: new Date().toISOString(),
     weiboLinks,
     checkins,
+    visits,
+    companions,
+    soloColor: getSoloColor(),
     mapMarks,
   };
 
@@ -65,7 +82,13 @@ export function triggerFileDownload(blob: Blob, filename: string): void {
 export async function importFullBackupZip(
   file: File,
   mode: 'merge' | 'replace'
-): Promise<{ weiboLinkCount: number; checkinCount: number; mapMarkCount: number }> {
+): Promise<{
+  weiboLinkCount: number;
+  checkinCount: number;
+  visitCount: number;
+  companionCount: number;
+  mapMarkCount: number;
+}> {
   const zip = await JSZip.loadAsync(file);
   const manifestFile = zip.file('manifest.json');
   if (!manifestFile) {
@@ -81,8 +104,14 @@ export async function importFullBackupZip(
   const payload = {
     weiboLinks: Array.isArray(manifest.weiboLinks) ? manifest.weiboLinks : [],
     checkins: manifest.checkins || [],
+    visits: Array.isArray(manifest.visits) ? manifest.visits : undefined,
+    companions: Array.isArray(manifest.companions) ? manifest.companions : [],
     mapMarks: Array.isArray(manifest.mapMarks) ? manifest.mapMarks : [],
   };
+
+  if (manifest.soloColor) {
+    setSoloColorStorage(manifest.soloColor);
+  }
 
   if (mode === 'replace') {
     await replaceAllData(payload);
@@ -93,6 +122,8 @@ export async function importFullBackupZip(
   return {
     weiboLinkCount: payload.weiboLinks.length,
     checkinCount: payload.checkins.length,
+    visitCount: payload.visits ? payload.visits.length : payload.checkins.length,
+    companionCount: payload.companions.length,
     mapMarkCount: payload.mapMarks.length,
   };
 }

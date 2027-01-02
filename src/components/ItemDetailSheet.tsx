@@ -1,7 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ExternalLink, Link2, MapPin, Navigation, Trash2, X } from 'lucide-react';
+import {
+  CalendarCheck2,
+  ExternalLink,
+  Link2,
+  MapPin,
+  Navigation,
+  Palette,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { LIST_META_MAP } from '../data/listRegistry';
+import {
+  buildVisitDateBoxStyle,
+  getContrastTextColor,
+  getDetailVisitsMode,
+  setDetailVisitsModeStorage,
+} from '../lib/companions';
 import { buildNavigationUrls, getPrecisionLabel } from '../lib/geo';
 import { formatWeiboDisplayTitle, parseWeiboInput } from '../lib/weibo';
 import { WeiboIcon } from './WeiboBadge';
@@ -11,10 +28,15 @@ export const ItemDetailSheet: React.FC = () => {
     selectedItemId,
     itemsById,
     checkins,
+    visitsByItemId,
+    companionsById,
+    soloColor,
     weiboLinksByItemId,
     closeItemDetail,
+    openCheckinSheet,
+    setCompanionManagerOpen,
     locateItemOnMap,
-    toggleCheckin,
+    deleteVisit,
     addWeiboLink,
     deleteWeiboLink,
     showToast,
@@ -25,6 +47,9 @@ export const ItemDetailSheet: React.FC = () => {
   const [urlError, setUrlError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [selectedPointIdx, setSelectedPointIdx] = useState(0);
+  const [visitsViewMode, setVisitsViewMode] = useState<'detailed' | 'compact'>(() =>
+    getDetailVisitsMode()
+  );
 
   useEffect(() => {
     setUrlInput('');
@@ -40,12 +65,18 @@ export const ItemDetailSheet: React.FC = () => {
   const listMeta = LIST_META_MAP[item.listId];
   const theme = listMeta?.theme || 'cinnabar';
   const checkin = checkins[item.id];
+  const itemVisits = visitsByItemId[item.id] || [];
   const boundLinks = weiboLinksByItemId[item.id] || [];
 
-  const handleToggle = async () => {
-    const wasChecked = Boolean(checkin);
-    await toggleCheckin(item.id);
-    showToast(wasChecked ? '已取消该项打卡' : '已点亮打卡印记');
+  const handleSwitchViewMode = (mode: 'detailed' | 'compact') => {
+    setVisitsViewMode(mode);
+    setDetailVisitsModeStorage(mode);
+  };
+
+  const handleDeleteVisit = async (visitId: string, visitedDate: string) => {
+    if (!window.confirm(`确认删除 ${visitedDate} 的这条打卡记录吗？`)) return;
+    await deleteVisit(visitId);
+    showToast('已删除该条打卡记录');
   };
 
   const handleBindWeibo = async (e: React.FormEvent) => {
@@ -56,7 +87,6 @@ export const ItemDetailSheet: React.FC = () => {
       return;
     }
 
-    // Prevent duplicate binding of the exact same URL to the same item
     if (boundLinks.some((l) => l.url === parsed.url)) {
       setUrlError('该条微博链接已绑定到此词条');
       return;
@@ -93,14 +123,6 @@ export const ItemDetailSheet: React.FC = () => {
     await deleteWeiboLink(linkId);
     showToast('已解除该条微博绑定');
   };
-
-  const checkedDateStr = checkin
-    ? new Date(checkin.checkedAt).toLocaleDateString('zh-CN', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      })
-    : null;
 
   return (
     <div
@@ -197,20 +219,6 @@ export const ItemDetailSheet: React.FC = () => {
               </a>
             </div>
 
-            {checkedDateStr && (
-              <div
-                style={{
-                  fontSize: 12,
-                  color: 'var(--cinnabar)',
-                  marginBottom: 12,
-                  fontWeight: 500,
-                }}
-              >
-                ✓ 已于 {checkedDateStr} 点亮打卡
-                {checkin?.source === 'weibo' ? '（由绑定微博自动点亮）' : ''}
-              </div>
-            )}
-
             {typeof item.lat === 'number' && typeof item.lng === 'number' && (() => {
               const pts = item.points && item.points.length > 1 ? item.points : null;
               const activePt = pts ? pts[Math.min(selectedPointIdx, pts.length - 1)] : undefined;
@@ -251,7 +259,9 @@ export const ItemDetailSheet: React.FC = () => {
                       onClick={() => locateItemOnMap(item.id, activePt)}
                     >
                       <MapPin size={14} />
-                      <span>{activePt?.name ? `定位：${activePt.name.slice(0, 10)}` : '在地图定位'}</span>
+                      <span>
+                        {activePt?.name ? `定位：${activePt.name.slice(0, 10)}` : '在地图定位'}
+                      </span>
                       <em className="detail-geo-prec">{getPrecisionLabel(item.coordPrecision)}</em>
                     </button>
                     <a
@@ -279,26 +289,183 @@ export const ItemDetailSheet: React.FC = () => {
 
             <div className="detail-action-row">
               <button
-                id="detail-toggle-checkin-btn"
+                id="detail-add-checkin-btn"
                 type="button"
-                className="secondary-cta"
-                onClick={handleToggle}
+                className={itemVisits.length > 0 ? 'secondary-cta' : 'primary-cta'}
+                onClick={() => openCheckinSheet(item.id)}
                 style={{
                   width: '100%',
-                  ...(checkin
+                  ...(itemVisits.length > 0
                     ? {
                         background: 'var(--cinnabar-soft)',
                         color: 'var(--cinnabar)',
-                        borderColor: 'rgba(184, 59, 42, 0.25)',
+                        borderColor: 'rgba(184, 59, 42, 0.28)',
                         fontWeight: 600,
                       }
                     : {}),
                 }}
               >
-                <Check size={15} />
-                {checkin ? '已打卡（点击取消）' : '标记已打卡'}
+                <Plus size={15} />
+                {itemVisits.length > 0
+                  ? `再次打卡 / 补打卡（已到访 ${itemVisits.length} 次）`
+                  : '打卡记录（可选日期与同行人物）'}
               </button>
             </div>
+          </div>
+
+          {/* All Check-in Visits Section (Reverse Chronological + Detailed / Compact Colored Box Mode) */}
+          <div className="detail-visits-section">
+            <div className="detail-section-heading" style={{ marginTop: 4 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <CalendarCheck2 size={15} color="var(--cinnabar)" />
+                打卡记录
+                {itemVisits.length > 0 && (
+                  <span className="detail-visits-count-badge">{itemVisits.length} 次</span>
+                )}
+              </span>
+
+              <div className="detail-visits-controls">
+                <div className="detail-visits-mode-seg" role="tablist" aria-label="打卡展示模式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={visitsViewMode === 'detailed'}
+                    className={visitsViewMode === 'detailed' ? 'active' : ''}
+                    onClick={() => handleSwitchViewMode('detailed')}
+                  >
+                    详细
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={visitsViewMode === 'compact'}
+                    className={visitsViewMode === 'compact' ? 'active' : ''}
+                    onClick={() => handleSwitchViewMode('compact')}
+                  >
+                    简洁
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="detail-palette-btn"
+                  title="自定义同行人物与日期方框颜色"
+                  aria-label="自定义同行人物与日期方框颜色"
+                  onClick={() => setCompanionManagerOpen(true)}
+                >
+                  <Palette size={13} />
+                  <span>配色</span>
+                </button>
+              </div>
+            </div>
+
+            {itemVisits.length === 0 ? (
+              <div className="empty-state" style={{ margin: '0 0 14px', padding: '18px 14px' }}>
+                <p style={{ margin: 0, fontSize: 13 }}>
+                  暂未记录到访。点击上方按钮即可指定日期补打卡并选择同行人物。
+                </p>
+              </div>
+            ) : visitsViewMode === 'compact' ? (
+              <div className="detail-visits-compact-card">
+                <div className="detail-visits-compact-grid">
+                  {itemVisits.map((visit) => {
+                    const boxStyle = buildVisitDateBoxStyle(
+                      visit.companionIds,
+                      companionsById,
+                      soloColor
+                    );
+                    const compLabel =
+                      visit.companionIds.length === 0
+                        ? '独自'
+                        : visit.companionIds
+                            .map((cid) => companionsById[cid]?.name)
+                            .filter(Boolean)
+                            .join('、') || '独自';
+                    return (
+                      <button
+                        key={visit.id}
+                        type="button"
+                        className="visit-compact-box interactive"
+                        style={boxStyle}
+                        title={`${visit.visitedDate} · ${compLabel}${visit.note ? ` · ${visit.note}` : ''}（点击编辑）`}
+                        aria-label={`${visit.visitedDate}，同行：${compLabel}`}
+                        onClick={() => openCheckinSheet(item.id, visit)}
+                      >
+                        {visit.visitedDate}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="detail-visits-list">
+                {itemVisits.map((visit) => {
+                  const boxStyle = buildVisitDateBoxStyle(
+                    visit.companionIds,
+                    companionsById,
+                    soloColor
+                  );
+                  const resolvedComps = visit.companionIds
+                    .map((cid) => companionsById[cid])
+                    .filter(Boolean);
+
+                  return (
+                    <div key={visit.id} className="detail-visit-row">
+                      <div className="detail-visit-main">
+                        <div className="detail-visit-top-line">
+                          <span className="visit-compact-box" style={boxStyle}>
+                            {visit.visitedDate}
+                          </span>
+                          <div className="visit-feed-companions">
+                            {resolvedComps.length === 0 ? (
+                              <span className="visit-comp-tag solo">独自</span>
+                            ) : (
+                              resolvedComps.map((comp) => (
+                                <span
+                                  key={comp.id}
+                                  className="visit-comp-tag"
+                                  style={{
+                                    background: comp.color,
+                                    color: getContrastTextColor(comp.color),
+                                  }}
+                                >
+                                  {comp.name}
+                                </span>
+                              ))
+                            )}
+                            {visit.source === 'weibo' && (
+                              <span className="visit-source-tag">微博自动</span>
+                            )}
+                          </div>
+                        </div>
+                        {visit.note && <div className="detail-visit-note">{visit.note}</div>}
+                      </div>
+
+                      <div className="visit-feed-actions">
+                        <button
+                          type="button"
+                          className="visit-feed-icon-btn"
+                          aria-label={`编辑 ${visit.visitedDate} 打卡记录`}
+                          title="编辑日期或同行人物"
+                          onClick={() => openCheckinSheet(item.id, visit)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="visit-feed-icon-btn danger"
+                          aria-label={`删除 ${visit.visitedDate} 打卡记录`}
+                          title="删除此记录"
+                          onClick={() => handleDeleteVisit(visit.id, visit.visitedDate)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Weibo Link Binding Section */}
@@ -379,18 +546,21 @@ export const ItemDetailSheet: React.FC = () => {
                       </span>
                       <div className="weibo-link-text">
                         <div className="weibo-link-title">{formatWeiboDisplayTitle(link)}</div>
-                        <div className="weibo-link-url">
-                          {link.url.replace(/^https?:\/\//, '')}
+                        <div className="weibo-link-sub">
+                          <span>{dateStr}</span>
+                          <span>·</span>
+                          <span className="weibo-link-url-trunc">
+                            {link.url.replace(/^https?:\/\//, '')}
+                          </span>
                         </div>
-                        <div className="weibo-link-date">绑定于 {dateStr} · 点击跳转微博</div>
                       </div>
-                      <ExternalLink size={15} className="weibo-link-ext" />
+                      <ExternalLink size={14} className="weibo-link-ext" />
                     </a>
 
                     <button
                       type="button"
                       className="weibo-link-del-btn"
-                      aria-label="解除绑定该微博"
+                      aria-label="解除绑定"
                       title="解除绑定"
                       onClick={() => handleDeleteWeibo(link.id)}
                     >

@@ -1,17 +1,31 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { HERITAGE_LISTS, loadAllLists } from '../data/listRegistry';
 import {
+  compareVisitsDesc,
+  getSoloColor,
+  setSoloColorStorage,
+} from '../lib/companions';
+import {
+  addVisit as dbAddVisit,
   addWeiboLink as dbAddWeiboLink,
+  deleteCompanion as dbDeleteCompanion,
+  deleteVisit as dbDeleteVisit,
   deleteWeiboLink as dbDeleteWeiboLink,
   getAllCheckins,
+  getAllCompanions,
   getAllMapMarks,
+  getAllVisits,
   getAllWeiboLinks,
   requestPersistentStorage,
+  saveCompanion as dbSaveCompanion,
   setMapMark as dbSetMapMark,
   toggleCheckin as dbToggleCheckin,
+  updateVisit as dbUpdateVisit,
 } from '../lib/db';
 import type {
   CheckinRecord,
+  CheckinVisitRecord,
+  CompanionRecord,
   HeritageItem,
   HeritagePoint,
   MapMarkRecord,
@@ -26,6 +40,11 @@ export interface PendingMapTarget {
   point?: HeritagePoint;
 }
 
+export interface CheckinSheetTarget {
+  itemId: string;
+  editVisit?: CheckinVisitRecord;
+}
+
 interface AppContextValue {
   // Heritage datasets
   listsById: Record<string, HeritageItem[]>;
@@ -38,6 +57,12 @@ interface AppContextValue {
   weiboLinks: WeiboLinkRecord[];
   weiboLinksByItemId: Record<string, WeiboLinkRecord[]>;
   checkins: Record<string, CheckinRecord>;
+  visits: CheckinVisitRecord[];
+  visitsByItemId: Record<string, CheckinVisitRecord[]>;
+  companions: CompanionRecord[];
+  companionsById: Record<string, CompanionRecord>;
+  soloColor: string;
+  setSoloColor: (hex: string) => void;
   mapMarks: Record<string, MapMarkRecord>;
   dataReady: boolean;
 
@@ -46,6 +71,11 @@ interface AppContextValue {
   addWeiboLink: (link: WeiboLinkRecord) => Promise<void>;
   deleteWeiboLink: (linkId: string) => Promise<void>;
   toggleCheckin: (itemId: string) => Promise<void>;
+  addVisit: (visit: CheckinVisitRecord) => Promise<void>;
+  updateVisit: (visit: CheckinVisitRecord) => Promise<void>;
+  deleteVisit: (visitId: string) => Promise<void>;
+  saveCompanion: (companion: CompanionRecord) => Promise<void>;
+  deleteCompanion: (companionId: string) => Promise<void>;
   setMapMark: (regionId: string, status: MapMarkStatus | null) => Promise<void>;
 
   // Global overlays & cross-tab navigation
@@ -54,6 +84,11 @@ interface AppContextValue {
   selectedItemId: string | null;
   openItemDetail: (itemId: string) => void;
   closeItemDetail: () => void;
+  checkinSheetTarget: CheckinSheetTarget | null;
+  openCheckinSheet: (itemId: string, editVisit?: CheckinVisitRecord) => void;
+  closeCheckinSheet: () => void;
+  companionManagerOpen: boolean;
+  setCompanionManagerOpen: (open: boolean) => void;
   pendingMapTarget: PendingMapTarget | null;
   locateItemOnMap: (itemId: string, point?: HeritagePoint) => void;
   clearPendingMapItem: () => void;
@@ -74,11 +109,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [weiboLinks, setWeiboLinks] = useState<WeiboLinkRecord[]>([]);
   const [checkins, setCheckins] = useState<Record<string, CheckinRecord>>({});
+  const [visits, setVisits] = useState<CheckinVisitRecord[]>([]);
+  const [companions, setCompanions] = useState<CompanionRecord[]>([]);
+  const [soloColor, setSoloColorState] = useState<string>(() => getSoloColor());
   const [mapMarks, setMapMarks] = useState<Record<string, MapMarkRecord>>({});
   const [dataReady, setDataReady] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [checkinSheetTarget, setCheckinSheetTarget] = useState<CheckinSheetTarget | null>(null);
+  const [companionManagerOpen, setCompanionManagerOpen] = useState(false);
   const [pendingMapTarget, setPendingMapTarget] = useState<PendingMapTarget | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [weiboBindOpen, setWeiboBindOpen] = useState(false);
@@ -94,14 +134,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
+  const setSoloColor = useCallback((hex: string) => {
+    setSoloColorStorage(hex);
+    setSoloColorState(hex);
+  }, []);
+
   const refreshUserData = useCallback(async () => {
-    const [loadedLinks, loadedCheckins, loadedMapMarks] = await Promise.all([
-      getAllWeiboLinks(),
-      getAllCheckins(),
-      getAllMapMarks(),
-    ]);
+    const [loadedLinks, loadedCheckins, loadedVisits, loadedCompanions, loadedMapMarks] =
+      await Promise.all([
+        getAllWeiboLinks(),
+        getAllCheckins(),
+        getAllVisits(),
+        getAllCompanions(),
+        getAllMapMarks(),
+      ]);
     setWeiboLinks(loadedLinks);
     setCheckins(loadedCheckins);
+    setVisits(loadedVisits);
+    setCompanions(loadedCompanions);
+    setSoloColorState(getSoloColor());
     setMapMarks(loadedMapMarks);
     setDataReady(true);
   }, []);
@@ -150,6 +201,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return idx;
   }, [weiboLinks]);
 
+  const visitsByItemId = useMemo(() => {
+    const idx: Record<string, CheckinVisitRecord[]> = {};
+    for (const v of visits) {
+      if (!idx[v.itemId]) idx[v.itemId] = [];
+      idx[v.itemId].push(v);
+    }
+    for (const list of Object.values(idx)) {
+      list.sort(compareVisitsDesc);
+    }
+    return idx;
+  }, [visits]);
+
+  const companionsById = useMemo(() => {
+    const map: Record<string, CompanionRecord> = {};
+    for (const c of companions) {
+      map[c.id] = c;
+    }
+    return map;
+  }, [companions]);
+
   const addWeiboLink = useCallback(
     async (link: WeiboLinkRecord) => {
       await dbAddWeiboLink(link);
@@ -158,23 +229,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [refreshUserData]
   );
 
-  const deleteWeiboLink = useCallback(
-    async (linkId: string) => {
-      await dbDeleteWeiboLink(linkId);
-      setWeiboLinks((prev) => prev.filter((l) => l.id !== linkId));
+  const deleteWeiboLink = useCallback(async (linkId: string) => {
+    await dbDeleteWeiboLink(linkId);
+    setWeiboLinks((prev) => prev.filter((l) => l.id !== linkId));
+  }, []);
+
+  const toggleCheckin = useCallback(
+    async (itemId: string) => {
+      await dbToggleCheckin(itemId);
+      await refreshUserData();
     },
-    []
+    [refreshUserData]
   );
 
-  const toggleCheckin = useCallback(async (itemId: string) => {
-    const next = await dbToggleCheckin(itemId);
-    setCheckins((prev) => {
-      const copy = { ...prev };
-      if (next) copy[itemId] = next;
-      else delete copy[itemId];
-      return copy;
-    });
-  }, []);
+  const addVisit = useCallback(
+    async (visit: CheckinVisitRecord) => {
+      await dbAddVisit(visit);
+      await refreshUserData();
+    },
+    [refreshUserData]
+  );
+
+  const updateVisit = useCallback(
+    async (visit: CheckinVisitRecord) => {
+      await dbUpdateVisit(visit);
+      await refreshUserData();
+    },
+    [refreshUserData]
+  );
+
+  const deleteVisit = useCallback(
+    async (visitId: string) => {
+      await dbDeleteVisit(visitId);
+      await refreshUserData();
+    },
+    [refreshUserData]
+  );
+
+  const saveCompanion = useCallback(
+    async (companion: CompanionRecord) => {
+      await dbSaveCompanion(companion);
+      await refreshUserData();
+    },
+    [refreshUserData]
+  );
+
+  const deleteCompanion = useCallback(
+    async (companionId: string) => {
+      await dbDeleteCompanion(companionId);
+      await refreshUserData();
+    },
+    [refreshUserData]
+  );
 
   const setMapMark = useCallback(async (regionId: string, status: MapMarkStatus | null) => {
     const next = await dbSetMapMark(regionId, status);
@@ -192,6 +298,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const closeItemDetail = useCallback(() => {
     setSelectedItemId(null);
+  }, []);
+
+  const openCheckinSheet = useCallback((itemId: string, editVisit?: CheckinVisitRecord) => {
+    setCheckinSheetTarget({ itemId, editVisit });
+  }, []);
+
+  const closeCheckinSheet = useCallback(() => {
+    setCheckinSheetTarget(null);
   }, []);
 
   const locateItemOnMap = useCallback((itemId: string, point?: HeritagePoint) => {
@@ -213,18 +327,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     weiboLinks,
     weiboLinksByItemId,
     checkins,
+    visits,
+    visitsByItemId,
+    companions,
+    companionsById,
+    soloColor,
+    setSoloColor,
     mapMarks,
     dataReady,
     refreshUserData,
     addWeiboLink,
     deleteWeiboLink,
     toggleCheckin,
+    addVisit,
+    updateVisit,
+    deleteVisit,
+    saveCompanion,
+    deleteCompanion,
     setMapMark,
     activeTab,
     setActiveTab,
     selectedItemId,
     openItemDetail,
     closeItemDetail,
+    checkinSheetTarget,
+    openCheckinSheet,
+    closeCheckinSheet,
+    companionManagerOpen,
+    setCompanionManagerOpen,
     pendingMapTarget,
     locateItemOnMap,
     clearPendingMapItem,

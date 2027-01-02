@@ -1,12 +1,30 @@
 import React, { useMemo, useState } from 'react';
-import { ExternalLink, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  CalendarCheck2,
+  ExternalLink,
+  MapPin,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { LIST_META_MAP } from '../data/listRegistry';
+import {
+  buildVisitDateBoxStyle,
+  getContrastTextColor,
+  visitedDateToTimestamp,
+} from '../lib/companions';
 import { formatWeiboDisplayTitle } from '../lib/weibo';
-import type { HeritageItem, WeiboLinkRecord } from '../types/heritage';
+import type { CheckinVisitRecord, HeritageItem, WeiboLinkRecord } from '../types/heritage';
 import { WeiboIcon } from './WeiboBadge';
 
 interface GroupedWeiboEntry {
+  kind: 'weibo';
+  sortTs: number;
+  sortTie: number;
   url: string;
   latestAt: number;
   note?: string;
@@ -16,30 +34,53 @@ interface GroupedWeiboEntry {
   items: HeritageItem[];
 }
 
+interface VisitFeedEntry {
+  kind: 'visit';
+  sortTs: number;
+  sortTie: number;
+  visit: CheckinVisitRecord;
+  item?: HeritageItem;
+}
+
+type TimelineItem = GroupedWeiboEntry | VisitFeedEntry;
+type FeedTypeFilter = 'all' | 'visits' | 'weibo';
+
 export const FeedTab: React.FC = () => {
   const {
     weiboLinks,
+    visits,
+    companions,
+    companionsById,
+    soloColor,
     itemsById,
     checkins,
     dataReady,
     openItemDetail,
+    openCheckinSheet,
+    deleteVisit,
     deleteWeiboLink,
+    setCompanionManagerOpen,
     setWeiboBindOpen,
     setActiveTab,
     showToast,
   } = useApp();
 
   const [query, setQuery] = useState('');
-  const totalChecked = useMemo(() => Object.keys(checkins).length, [checkins]);
+  const [typeFilter, setTypeFilter] = useState<FeedTypeFilter>('all');
+  const [companionFilter, setCompanionFilter] = useState<string>('all'); // 'all' | 'solo' | companionId
 
-  // Group bound Weibo links by normalized URL so a single Weibo post linked to multiple items
-  // appears cleanly as one chronological card with all its heritage tags.
-  const timelineEntries = useMemo((): GroupedWeiboEntry[] => {
+  const totalCheckedPlaces = useMemo(() => Object.keys(checkins).length, [checkins]);
+
+  // Group bound Weibo links by normalized URL
+  const weiboEntries = useMemo((): GroupedWeiboEntry[] => {
     const byUrl = new Map<string, GroupedWeiboEntry>();
     for (const rec of weiboLinks) {
       let entry = byUrl.get(rec.url);
       if (!entry) {
         entry = {
+          kind: 'weibo',
+          sortTs: rec.createdAt,
+          sortTie: rec.createdAt,
           url: rec.url,
           latestAt: rec.createdAt,
           note: rec.note,
@@ -53,6 +94,8 @@ export const FeedTab: React.FC = () => {
       entry.records.push(rec);
       if (rec.createdAt > entry.latestAt) {
         entry.latestAt = rec.createdAt;
+        entry.sortTs = rec.createdAt;
+        entry.sortTie = rec.createdAt;
       }
       if (!entry.note && rec.note) {
         entry.note = rec.note;
@@ -62,13 +105,57 @@ export const FeedTab: React.FC = () => {
         entry.items.push(item);
       }
     }
-    return Array.from(byUrl.values()).sort((a, b) => b.latestAt - a.latestAt);
+    return Array.from(byUrl.values());
   }, [weiboLinks, itemsById]);
+
+  const visitEntries = useMemo((): VisitFeedEntry[] => {
+    return visits.map((v) => ({
+      kind: 'visit',
+      sortTs: visitedDateToTimestamp(v.visitedDate),
+      sortTie: v.createdAt || 0,
+      visit: v,
+      item: itemsById[v.itemId],
+    }));
+  }, [visits, itemsById]);
+
+  const unifiedTimeline = useMemo((): TimelineItem[] => {
+    const combined: TimelineItem[] = [...visitEntries, ...weiboEntries];
+    combined.sort((a, b) => {
+      if (b.sortTs !== a.sortTs) return b.sortTs - a.sortTs;
+      return b.sortTie - a.sortTie;
+    });
+    return combined;
+  }, [visitEntries, weiboEntries]);
 
   const filteredEntries = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return timelineEntries;
-    return timelineEntries.filter((entry) => {
+    return unifiedTimeline.filter((entry) => {
+      if (typeFilter === 'visits' && entry.kind !== 'visit') return false;
+      if (typeFilter === 'weibo' && entry.kind !== 'weibo') return false;
+
+      if (companionFilter !== 'all') {
+        if (entry.kind !== 'visit') return false;
+        if (companionFilter === 'solo') {
+          if (entry.visit.companionIds.length > 0) return false;
+        } else if (!entry.visit.companionIds.includes(companionFilter)) {
+          return false;
+        }
+      }
+
+      if (!q) return true;
+      if (entry.kind === 'visit') {
+        const v = entry.visit;
+        if (v.visitedDate.toLowerCase().includes(q)) return true;
+        if ((v.note || '').toLowerCase().includes(q)) return true;
+        if (v.companionIds.length === 0 && '独自'.includes(q)) return true;
+        for (const cid of v.companionIds) {
+          const cname = companionsById[cid]?.name || '';
+          if (cname.toLowerCase().includes(q)) return true;
+        }
+        if (entry.item && entry.item._haystack.includes(q)) return true;
+        return false;
+      }
+
       if ((entry.note || '').toLowerCase().includes(q)) return true;
       if (entry.url.toLowerCase().includes(q)) return true;
       for (const item of entry.items) {
@@ -76,7 +163,7 @@ export const FeedTab: React.FC = () => {
       }
       return false;
     });
-  }, [timelineEntries, query]);
+  }, [unifiedTimeline, typeFilter, companionFilter, query, companionsById]);
 
   const handleDeleteGroup = async (entry: GroupedWeiboEntry) => {
     const count = entry.records.length;
@@ -92,17 +179,25 @@ export const FeedTab: React.FC = () => {
     showToast('已解除该条微博关联');
   };
 
+  const handleDeleteVisit = async (visit: CheckinVisitRecord, itemName?: string) => {
+    if (!window.confirm(`确认删除 ${visit.visitedDate}「${itemName || visit.itemId}」的打卡记录吗？`)) {
+      return;
+    }
+    await deleteVisit(visit.id);
+    showToast('已删除该条打卡记录');
+  };
+
   return (
     <section aria-label="寻迹动态流">
-      {timelineEntries.length > 0 && (
-        <div style={{ padding: '12px 14px 2px' }}>
+      {unifiedTimeline.length > 0 && (
+        <div className="feed-controls-wrap">
           <div className="search-bar-wrap">
             <Search size={15} className="search-bar-icon" />
             <input
               id="feed-search-input"
               type="search"
               className="search-input"
-              placeholder="搜索微博备注、链接或关联文物…"
+              placeholder="搜索景点、地点、同行人物、日期或微博…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -117,65 +212,250 @@ export const FeedTab: React.FC = () => {
               </button>
             )}
           </div>
+
+          <div className="feed-filter-row">
+            <div className="feed-type-seg" role="tablist" aria-label="动态类型筛选">
+              {(
+                [
+                  ['all', '全部'],
+                  ['visits', `打卡 (${visitEntries.length})`],
+                  ['weibo', `微博 (${weiboEntries.length})`],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  role="tab"
+                  aria-selected={typeFilter === val}
+                  className={typeFilter === val ? 'active' : ''}
+                  onClick={() => {
+                    setTypeFilter(val);
+                    if (val === 'weibo') setCompanionFilter('all');
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className="feed-comp-manage-btn"
+              onClick={() => setCompanionManagerOpen(true)}
+            >
+              <Users size={13} />
+              <span>人物</span>
+            </button>
+          </div>
+
+          {companions.length > 0 && typeFilter !== 'weibo' && (
+            <div className="feed-companion-scroll">
+              <button
+                type="button"
+                className={`feed-comp-pill ${companionFilter === 'all' ? 'active' : ''}`}
+                onClick={() => setCompanionFilter('all')}
+              >
+                全部人物
+              </button>
+              <button
+                type="button"
+                className={`feed-comp-pill ${companionFilter === 'solo' ? 'active' : ''}`}
+                onClick={() => setCompanionFilter(companionFilter === 'solo' ? 'all' : 'solo')}
+              >
+                <span className="companion-dot" style={{ background: soloColor }} />
+                独自
+              </button>
+              {companions.map((comp) => {
+                const active = companionFilter === comp.id;
+                return (
+                  <button
+                    key={comp.id}
+                    type="button"
+                    className={`feed-comp-pill ${active ? 'active' : ''}`}
+                    style={
+                      active
+                        ? {
+                            background: comp.color,
+                            color: getContrastTextColor(comp.color),
+                            borderColor: 'transparent',
+                          }
+                        : undefined
+                    }
+                    onClick={() => setCompanionFilter(active ? 'all' : comp.id)}
+                  >
+                    <span
+                      className="companion-dot"
+                      style={{ background: active ? 'currentColor' : comp.color }}
+                    />
+                    {comp.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
       <div className="feed-summary-bar">
         <div className="feed-summary-pills">
           <span className="feed-summary-pill">
-            动态 <strong>{timelineEntries.length}</strong>
+            打卡 <strong>{visitEntries.length}</strong> 次（{totalCheckedPlaces} 处）
           </span>
           <span className="feed-summary-pill">
-            已打卡 <strong>{totalChecked}</strong> 处
+            微博 <strong>{weiboEntries.length}</strong> 条
           </span>
         </div>
-        {query && <span>匹配 {filteredEntries.length} 条</span>}
+        {(query || companionFilter !== 'all' || typeFilter !== 'all') && (
+          <span>匹配 {filteredEntries.length} 条</span>
+        )}
       </div>
 
       {!dataReady ? (
         <div className="empty-state">
           <p style={{ margin: 0 }}>正在读取本机动态…</p>
         </div>
-      ) : timelineEntries.length === 0 ? (
+      ) : unifiedTimeline.length === 0 ? (
         <div className="empty-state">
           <div className="empty-seal-art" aria-hidden="true">
             迹
           </div>
           <h3>开始记录你的寻迹手账</h3>
           <p>
-            粘贴你的文博游记微博链接，绑定世界遗产、国保省保、禁止出境文物或日韩台朝越国宝，自动点亮打卡名录，所有数据安全存于本机。
+            在名录或地图中打卡（支持指定补打卡日期、多次到访与同行人物），或绑定你的文博微博链接，所有记录将按时间倒序呈现在这里。
           </p>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
             <button
-              id="empty-bind-weibo-btn"
+              id="empty-browse-lists-btn"
               type="button"
               className="primary-cta"
+              onClick={() => setActiveTab('lists')}
+            >
+              <CalendarCheck2 size={16} />
+              去名录打卡
+            </button>
+            <button
+              id="empty-bind-weibo-btn"
+              type="button"
+              className="secondary-cta"
               onClick={() => setWeiboBindOpen(true)}
             >
               <Plus size={16} />
-              绑定第一条微博
-            </button>
-            <button
-              id="empty-browse-lists-btn"
-              type="button"
-              className="secondary-cta"
-              onClick={() => setActiveTab('lists')}
-            >
-              先逛九大名录
+              绑定微博
             </button>
           </div>
         </div>
       ) : filteredEntries.length === 0 ? (
         <div className="empty-state">
           <h3>没有找到匹配的动态</h3>
-          <p>试试换个关键词，或者清空搜索查看全部微博动态。</p>
-          <button type="button" className="secondary-cta" onClick={() => setQuery('')}>
-            清空搜索
+          <p>试试换个关键词，或清空筛选查看全部打卡与微博记录。</p>
+          <button
+            type="button"
+            className="secondary-cta"
+            onClick={() => {
+              setQuery('');
+              setTypeFilter('all');
+              setCompanionFilter('all');
+            }}
+          >
+            重置筛选
           </button>
         </div>
       ) : (
         <div className="feed-list">
           {filteredEntries.map((entry) => {
+            if (entry.kind === 'visit') {
+              const { visit, item } = entry;
+              const meta = item ? LIST_META_MAP[item.listId] : undefined;
+              const boxStyle = buildVisitDateBoxStyle(
+                visit.companionIds,
+                companionsById,
+                soloColor
+              );
+              const resolvedCompanions = visit.companionIds
+                .map((cid) => companionsById[cid])
+                .filter(Boolean);
+
+              return (
+                <article key={`visit-${visit.id}`} className="visit-feed-card">
+                  <div className="visit-feed-top">
+                    <div className="visit-feed-date-group">
+                      <span className="visit-compact-box" style={boxStyle}>
+                        {visit.visitedDate}
+                      </span>
+                      <div className="visit-feed-companions">
+                        {resolvedCompanions.length === 0 ? (
+                          <span className="visit-comp-tag solo">独自</span>
+                        ) : (
+                          resolvedCompanions.map((comp) => (
+                            <span
+                              key={comp.id}
+                              className="visit-comp-tag"
+                              style={{
+                                background: comp.color,
+                                color: getContrastTextColor(comp.color),
+                              }}
+                            >
+                              {comp.name}
+                            </span>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="visit-feed-actions">
+                      {item && (
+                        <button
+                          type="button"
+                          className="visit-feed-icon-btn"
+                          aria-label="编辑这条打卡"
+                          title="编辑日期或同行人物"
+                          onClick={() => openCheckinSheet(item.id, visit)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="visit-feed-icon-btn danger"
+                        aria-label="删除这条打卡"
+                        title="删除这条打卡"
+                        onClick={() => handleDeleteVisit(visit, item?.name)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {item ? (
+                    <button
+                      type="button"
+                      className="visit-feed-place-btn"
+                      onClick={() => openItemDetail(item.id)}
+                    >
+                      <div className="visit-feed-place-title">
+                        {meta && (
+                          <span className={`map-heritage-mini-chip theme-${meta.theme}`}>
+                            {meta.shortName}
+                          </span>
+                        )}
+                        <span className="visit-feed-item-name">{item.name}</span>
+                      </div>
+                      {item.location && (
+                        <div className="visit-feed-place-loc">
+                          <MapPin size={12} />
+                          <span>{item.location}</span>
+                        </div>
+                      )}
+                    </button>
+                  ) : (
+                    <div className="visit-feed-place-loc">已归档词条 ({visit.itemId})</div>
+                  )}
+
+                  {visit.note && <div className="visit-feed-note">{visit.note}</div>}
+                </article>
+              );
+            }
+
             const dateStr = new Date(entry.latestAt).toLocaleString('zh-CN', {
               year: 'numeric',
               month: '2-digit',
@@ -184,7 +464,7 @@ export const FeedTab: React.FC = () => {
               minute: '2-digit',
             });
             return (
-              <article key={entry.url} className="weibo-feed-card">
+              <article key={`wb-${entry.url}`} className="weibo-feed-card">
                 <div className="weibo-feed-card-head">
                   <div className="weibo-feed-head-left">
                     <span className="weibo-feed-emblem">

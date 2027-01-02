@@ -1,6 +1,8 @@
 import React from 'react';
 import { BookMarked, Compass, HardDrive, Map as MapIcon, Plus } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
+import { CheckinSheet } from './components/CheckinSheet';
+import { CompanionManagerSheet } from './components/CompanionManagerSheet';
 import { FeedTab } from './components/FeedTab';
 import { ItemDetailSheet } from './components/ItemDetailSheet';
 import { ListsTab } from './components/ListsTab';
@@ -24,7 +26,7 @@ const AppShell: React.FC = () => {
               <div>
                 <h1 className="brand-title">寻迹</h1>
                 <div className="brand-sub">
-                  {activeTab === 'feed' ? '文博微博手账' : '九大文化遗产名录与足迹地图'}
+                  {activeTab === 'feed' ? '打卡时间轴与文博手账' : '九大文化遗产名录与足迹地图'}
                 </div>
               </div>
             </div>
@@ -96,6 +98,8 @@ const AppShell: React.FC = () => {
       <WeiboBindSheet />
       <ItemDetailSheet />
       <SettingsSheet />
+      <CheckinSheet />
+      <CompanionManagerSheet />
 
       {toastMessage && (
         <div className="toast-pill" role="status" aria-live="polite">

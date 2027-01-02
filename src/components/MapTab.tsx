@@ -126,7 +126,7 @@ export const MapTab: React.FC = () => {
     itemsById,
     checkins,
     weiboLinksByItemId,
-    toggleCheckin,
+    openCheckinSheet,
     openItemDetail,
     pendingMapTarget,
     clearPendingMapItem,
@@ -2059,9 +2059,7 @@ export const MapTab: React.FC = () => {
         checkins={checkins}
         weiboLinksByItemId={weiboLinksByItemId}
         onToggleCheckin={async (itemId) => {
-          const wasChecked = Boolean(checkins[itemId]);
-          await toggleCheckin(itemId);
-          showToast(wasChecked ? '已取消该项打卡' : '已点亮打卡印记');
+          openCheckinSheet(itemId);
         }}
         onOpenItemDetail={openItemDetail}
         onClose={() => setHeritageModalOpen(false)}
@@ -2073,9 +2071,7 @@ export const MapTab: React.FC = () => {
         checkins={checkins}
         weiboLinksByItemId={weiboLinksByItemId}
         onToggleCheckin={async (itemId) => {
-          const wasChecked = Boolean(checkins[itemId]);
-          await toggleCheckin(itemId);
-          showToast(wasChecked ? '已取消该项打卡' : '已点亮打卡印记');
+          openCheckinSheet(itemId);
         }}
         onOpenItemDetail={openItemDetail}
         onClose={() => setActivePoiCluster(null)}
@@ -2095,9 +2091,7 @@ export const MapTab: React.FC = () => {
         onRequestGps={handleRequestGps}
         onLocateItem={handleLocateHeritageItem}
         onToggleCheckin={async (itemId) => {
-          const wasChecked = Boolean(checkins[itemId]);
-          await toggleCheckin(itemId);
-          showToast(wasChecked ? '已取消该项打卡' : '已点亮打卡印记');
+          openCheckinSheet(itemId);
         }}
         onOpenItemDetail={openItemDetail}
         onClose={() => setNearbyOpen(false)}

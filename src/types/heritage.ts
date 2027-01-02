@@ -66,9 +66,34 @@ export interface WeiboLinkRecord {
   createdAt: number;
 }
 
+export interface CompanionRecord {
+  id: string;
+  name: string;
+  /** Custom hex fill color for companion tags & compact mode visit date boxes */
+  color: string;
+  createdAt: number;
+}
+
+export interface CheckinVisitRecord {
+  id: string;
+  itemId: string;
+  /** Local calendar date YYYY-MM-DD (supports backdating / 补打卡) */
+  visitedDate: string;
+  /** Companion IDs accompanying this visit (empty = 独自) */
+  companionIds: string[];
+  /** Optional short note for this visit */
+  note?: string;
+  source: 'manual' | 'weibo' | 'post';
+  createdAt: number;
+}
+
 export interface CheckinRecord {
   itemId: string;
   checkedAt: number;
+  /** Latest visited date YYYY-MM-DD */
+  latestVisitedDate?: string;
+  /** Total number of recorded visits for this item */
+  visitCount?: number;
   source: 'manual' | 'weibo' | 'post';
 }
 
@@ -84,6 +109,8 @@ export interface MapMarkRecord {
 export interface StorageStats {
   weiboLinkCount: number;
   checkinCount: number;
+  visitCount?: number;
+  companionCount?: number;
   mapMarkCount: number;
   quotaBytes?: number;
   usageBytes?: number;

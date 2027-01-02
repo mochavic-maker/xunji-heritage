@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, HardDrive, KeyRound, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
+import { Download, HardDrive, KeyRound, Palette, ShieldCheck, Trash2, Upload, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { exportFullBackupZip, importFullBackupZip, triggerFileDownload } from '../lib/backup';
 import { getStorageStats } from '../lib/db';
@@ -7,7 +7,14 @@ import { getTencentMapKey, setTencentMapKey } from '../lib/mapSettings';
 import type { StorageStats } from '../types/heritage';
 
 export const SettingsSheet: React.FC = () => {
-  const { settingsOpen, setSettingsOpen, refreshUserData, showToast } = useApp();
+  const {
+    settingsOpen,
+    setSettingsOpen,
+    setCompanionManagerOpen,
+    companions,
+    refreshUserData,
+    showToast,
+  } = useApp();
   const [stats, setStats] = useState<StorageStats | null>(null);
   const [busy, setBusy] = useState(false);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
@@ -21,7 +28,7 @@ export const SettingsSheet: React.FC = () => {
     const curKey = getTencentMapKey();
     setSavedKey(curKey);
     setTencentKeyInput(curKey);
-  }, [settingsOpen]);
+  }, [settingsOpen, companions.length]);
 
   if (!settingsOpen) return null;
 
@@ -64,7 +71,7 @@ export const SettingsSheet: React.FC = () => {
 
     if (
       importMode === 'replace' &&
-      !window.confirm('全量覆盖将用备份包替换当前设备上的所有微博绑定、打卡记录和地图足迹，确认继续吗？')
+      !window.confirm('全量覆盖将用备份包替换当前设备上的所有微博绑定、打卡记录、同行人物和地图足迹，确认继续吗？')
     ) {
       return;
     }
@@ -76,7 +83,7 @@ export const SettingsSheet: React.FC = () => {
       const freshStats = await getStorageStats();
       setStats(freshStats);
       showToast(
-        `已恢复 ${res.weiboLinkCount} 条微博绑定、${res.checkinCount} 处名录、${res.mapMarkCount} 处足迹`
+        `已恢复 ${res.visitCount} 次打卡、${res.companionCount} 位人物、${res.weiboLinkCount} 条微博、${res.mapMarkCount} 处足迹`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '导入失败，请检查备份文件');
@@ -109,10 +116,14 @@ export const SettingsSheet: React.FC = () => {
         </div>
 
         <div className="sheet-body">
-          <div className="stat-cards-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+          <div className="stat-cards-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
             <div className="stat-card">
               <div className="stat-card-num">{stats?.checkinCount ?? '—'}</div>
-              <div className="stat-card-label">名录打卡</div>
+              <div className="stat-card-label">已打处数</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-card-num">{stats?.visitCount ?? '—'}</div>
+              <div className="stat-card-label">到访次数</div>
             </div>
             <div className="stat-card">
               <div className="stat-card-num">{stats?.weiboLinkCount ?? '—'}</div>
@@ -122,6 +133,39 @@ export const SettingsSheet: React.FC = () => {
               <div className="stat-card-num">{stats?.mapMarkCount ?? '—'}</div>
               <div className="stat-card-label">地图足迹</div>
             </div>
+          </div>
+
+          <div className="settings-card">
+            <h4 style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Users size={16} color="var(--cinnabar)" />
+                同行人物与日期方框配色
+              </span>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 600,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  background: 'var(--bg-subtle)',
+                  color: 'var(--ink-secondary)',
+                }}
+              >
+                {companions.length} 位人物
+              </span>
+            </h4>
+            <p style={{ marginBottom: 10 }}>
+              添加常用同行人并为每人设定专属方框颜色（含「独自」默认色），在名录词条详情的<strong>「简洁」</strong>模式下将以对应颜色填充打卡日期圆角方框。
+            </p>
+            <button
+              type="button"
+              className="secondary-cta"
+              style={{ width: '100%' }}
+              onClick={() => setCompanionManagerOpen(true)}
+            >
+              <Palette size={15} />
+              管理同行人物与颜色
+            </button>
           </div>
 
           <div className="settings-card">

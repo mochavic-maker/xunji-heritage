@@ -13,9 +13,8 @@ export const ListsTab: React.FC = () => {
     listsError,
     checkins,
     weiboLinksByItemId,
-    toggleCheckin,
+    openCheckinSheet,
     openItemDetail,
-    showToast,
   } = useApp();
 
   const [activeListId, setActiveListId] = useState<string>(HERITAGE_LISTS[0].id);
@@ -135,11 +134,9 @@ export const ListsTab: React.FC = () => {
   const pct = activeTotal > 0 ? Math.min(100, (activeChecked / activeTotal) * 100) : 0;
   const hasActiveFilters = Boolean(query || g1 || g2 || g3 || statusFilter !== 'all');
 
-  const handleToggleStamp = async (e: React.MouseEvent, itemId: string, itemName: string) => {
+  const handleOpenStampCheckin = (e: React.MouseEvent, itemId: string) => {
     e.stopPropagation();
-    const wasChecked = Boolean(checkins[itemId]);
-    await toggleCheckin(itemId);
-    showToast(wasChecked ? `已取消打卡：${itemName}` : `已点亮打卡：${itemName}`);
+    openCheckinSheet(itemId);
   };
 
   return (
@@ -319,7 +316,9 @@ export const ListsTab: React.FC = () => {
       ) : (
         <div className="heritage-list">
           {displayedItems.map((item) => {
-            const isChecked = Boolean(checkins[item.id]);
+            const checkin = checkins[item.id];
+            const isChecked = Boolean(checkin);
+            const visitCount = checkin?.visitCount ?? (isChecked ? 1 : 0);
             const boundLinks = weiboLinksByItemId[item.id] || [];
             return (
               <div
@@ -329,11 +328,16 @@ export const ListsTab: React.FC = () => {
                 <button
                   type="button"
                   className={`checkin-stamp-btn ${isChecked ? 'checked' : ''}`}
-                  aria-label={isChecked ? `取消打卡 ${item.name}` : `打卡 ${item.name}`}
+                  aria-label={
+                    isChecked
+                      ? `已打卡 ${visitCount} 次，点击再次打卡 ${item.name}`
+                      : `打卡 ${item.name}`
+                  }
                   aria-pressed={isChecked}
-                  onClick={(e) => handleToggleStamp(e, item.id, item.name)}
+                  onClick={(e) => handleOpenStampCheckin(e, item.id)}
                 >
                   <span className="stamp-char">{isChecked ? getCheckedStampChar(item) : '○'}</span>
+                  {visitCount > 1 && <span className="stamp-visit-badge">×{visitCount}</span>}
                 </button>
 
                 <button
