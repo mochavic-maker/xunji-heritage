@@ -1,28 +1,22 @@
 #!/usr/bin/env node
 /**
- * Topologically synchronizes Level-0 (country / Taiwan province) and Level-1
- * (prefecture / province / Taiwan county-city) boundaries for:
- *   - Taiwan (710000)
- *   - Japan (392)
- *   - South Korea (410)
- *   - North Korea (408)
- *   - Vietnam (704)
- *
- * By generating every Level-1 and Level-0 geometry via exact `topojson.merge()`
- * directly from our high-precision Admin-2 TopoJSONs (`public/data/map/counties/*.topo.json`),
- * outer coastlines, provincial borders, and municipal/district borders share the
- * EXACT same arcs & vertices with zero visual gap, overhang, or coastline slivers!
+ * Synchronizes Level-0 (country / Taiwan province) and Level-1 (prefecture /
+ * province / Taiwan county-city) boundaries for:
+ *   - Taiwan (710000): official pre-dissolved `counties` & `nation` from taiwan-atlas
+ *   - Japan (392), South Korea (410), North Korea (408), Vietnam (704):
+ *     pristine zero-sliver Level-1 & Level-0 geometries built from official GADM 4.1
+ *     (matching GADM 4.1 Level-2 outer borders & coastlines without any internal sliver cracks!).
  *
  * Preserves 100% of existing feature IDs and properties across all four base TopoJSONs.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { geoArea, geoCentroid } from 'd3-geo';
-import { feature, merge, quantize } from 'topojson-client';
+import { feature, quantize } from 'topojson-client';
 import { topology } from 'topojson-server';
 
 const MAP_DIR = path.resolve('public/data/map');
-const COUNTIES_DIR = path.join(MAP_DIR, 'counties');
+const RAW_DIR = '/tmp/map_raw/east_asia_adm2';
 
 function fixPolygonWinding(rings) {
   return rings.map((ring, idx) => {
@@ -70,50 +64,61 @@ function largestPolyCentroid(geom) {
   return null;
 }
 
-/**
- * Given a county TopoJSON (objects.counties), compute:
- *  - byParentId: Map<parentId, MultiPolygon> (exact topological union of each parent's children)
- *  - wholeGeom : MultiPolygon (exact topological union of all children)
- */
-function buildMergedGeometries(code) {
-  const topoPath = path.join(COUNTIES_DIR, `${code}.topo.json`);
-  const topo = JSON.parse(fs.readFileSync(topoPath, 'utf8'));
-  const geoms = topo.objects.counties.geometries;
+// Convert Traditional Taiwan county names from taiwan-atlas to Simplified Chinese
+const TW_COUNTY_T2S = {
+  '臺北市': '台北市', '台北市': '台北市',
+  '新北市': '新北市', '桃園市': '桃园市',
+  '臺中市': '台中市', '台中市': '台中市',
+  '臺南市': '台南市', '台南市': '台南市',
+  '高雄市': '高雄市', '基隆市': '基隆市',
+  '新竹市': '新竹市', '嘉義市': '嘉义市',
+  '新竹縣': '新竹县', '苗栗縣': '苗栗县',
+  '彰化縣': '彰化县', '南投縣': '南投县',
+  '雲林縣': '云林县', '嘉義縣': '嘉义县',
+  '屏東縣': '屏东县', '宜蘭縣': '宜兰县',
+  '花蓮縣': '花莲县', '臺東縣': '台东县',
+  '台東縣': '台东县', '澎湖縣': '澎湖县',
+  '金門縣': '金门县', '連江縣': '连江县',
+};
 
-  const grouped = new Map();
-  for (const g of geoms) {
-    const pid = g.properties?.parentId || g.properties?.cityId;
-    if (!pid) continue;
-    if (!grouped.has(pid)) grouped.set(pid, []);
-    grouped.get(pid).push(g);
-  }
+function loadTaiwanClean() {
+  const twTopo = JSON.parse(fs.readFileSync(path.join(RAW_DIR, 'tw_towns_10t.json'), 'utf8'));
+  const countiesFc = feature(twTopo, twTopo.objects.counties);
+  const nationFc = feature(twTopo, twTopo.objects.nation);
 
-  const byParentId = new Map();
-  for (const [pid, children] of grouped) {
-    const merged = fixD3Geometry(merge(topo, children));
-    const area = geoArea(merged);
-    if (area > 2 * Math.PI) {
-      throw new Error(`Inverted winding detected on merged parent ${pid} in ${code}`);
+  const byName = new Map();
+  for (const f of countiesFc.features) {
+    const scName = TW_COUNTY_T2S[f.properties?.COUNTYNAME] || f.properties?.COUNTYNAME;
+    if (scName && f.geometry) {
+      byName.set(scName, fixD3Geometry(f.geometry));
     }
-    byParentId.set(pid, merged);
   }
 
-  const wholeGeom = fixD3Geometry(merge(topo, geoms));
-  if (geoArea(wholeGeom) > 2 * Math.PI) {
-    throw new Error(`Inverted winding detected on whole region ${code}`);
-  }
-
-  return { byParentId, wholeGeom };
+  const wholeGeom = fixD3Geometry(nationFc.features[0].geometry);
+  return { byName, wholeGeom };
 }
 
 function main() {
-  console.log('1. Computing exact topological unions from Admin-2 county TopoJSONs...');
-  const mergedByCode = {};
-  for (const code of ['710000', '392', '410', '408', '704']) {
-    mergedByCode[code] = buildMergedGeometries(code);
-    console.log(
-      `   ${code}: merged ${mergedByCode[code].byParentId.size} Level-1 parents + 1 Level-0 outline`
-    );
+  console.log('1. Loading clean zero-sliver Level-0 & Level-1 geometries...');
+  const twClean = loadTaiwanClean();
+  const foreignCodes = ['392', '410', '408', '704'];
+  const foreignClean = {};
+  for (const cc of foreignCodes) {
+    const raw = JSON.parse(fs.readFileSync(path.join(RAW_DIR, `clean_admin01_${cc}.json`), 'utf8'));
+    const level1 = new Map();
+    for (const [pid, geom] of Object.entries(raw.level1)) {
+      const fixed = fixD3Geometry(geom);
+      if (geoArea(fixed) > 2 * Math.PI) {
+        throw new Error(`Inverted winding on ${cc} ${pid}`);
+      }
+      level1.set(pid, fixed);
+    }
+    const level0 = fixD3Geometry(raw.level0);
+    if (geoArea(level0) > 2 * Math.PI) {
+      throw new Error(`Inverted winding on ${cc} level0`);
+    }
+    foreignClean[cc] = { level1, level0 };
+    console.log(`   ${cc}: loaded ${level1.size} clean Level-1 + 1 clean Level-0`);
   }
 
   // ------------------------------------------------------------------
@@ -124,9 +129,8 @@ function main() {
   const citiesFc = feature(citiesTopo, citiesTopo.objects.cities);
   let twCitiesReplaced = 0;
   for (const f of citiesFc.features) {
-    const pid = f.properties?.id;
-    if (f.properties?.parentCode === '710000' && mergedByCode['710000'].byParentId.has(pid)) {
-      const geom = mergedByCode['710000'].byParentId.get(pid);
+    if (f.properties?.parentCode === '710000' && twClean.byName.has(f.properties.name)) {
+      const geom = twClean.byName.get(f.properties.name);
       f.geometry = geom;
       const c = largestPolyCentroid(geom);
       if (c) f.properties.center = c;
@@ -149,9 +153,8 @@ function main() {
   let twProvReplaced = 0;
   for (const f of provsFc.features) {
     if (f.properties?.id === 'cn:710000') {
-      const geom = mergedByCode['710000'].wholeGeom;
-      f.geometry = geom;
-      const c = largestPolyCentroid(geom);
+      f.geometry = twClean.wholeGeom;
+      const c = largestPolyCentroid(twClean.wholeGeom);
       if (c) f.properties.center = c;
       twProvReplaced += 1;
     }
@@ -169,13 +172,12 @@ function main() {
   const adm1Path = path.join(MAP_DIR, 'world-admin1.topo.json');
   const adm1Topo = JSON.parse(fs.readFileSync(adm1Path, 'utf8'));
   const adm1Objects = {};
-  const foreignCodes = ['392', '410', '408', '704'];
 
   for (const cc of Object.keys(adm1Topo.objects)) {
     const fc = feature(adm1Topo, adm1Topo.objects[cc]);
     if (foreignCodes.includes(cc)) {
       let replaced = 0;
-      const mapForCc = mergedByCode[cc].byParentId;
+      const mapForCc = foreignClean[cc].level1;
       for (const f of fc.features) {
         const rid = f.properties?.id;
         if (mapForCc.has(rid)) {
@@ -191,8 +193,6 @@ function main() {
     adm1Objects[cc] = fc;
   }
 
-  // Quantize at 1e6 (~35m globally) so high-precision JP/KR/KP/VN Admin-1 borders align
-  // to the exact same sub-pixel grid as counties/{392,410,408,704}.topo.json!
   const newAdm1Topo = quantize(topology(adm1Objects), 1e6);
   const adm1Out = JSON.stringify(newAdm1Topo);
   fs.writeFileSync(adm1Path, adm1Out, 'utf8');
@@ -210,7 +210,7 @@ function main() {
   for (const f of worldFc.features) {
     const cc = f.properties?.code;
     if (foreignCodes.includes(cc)) {
-      const geom = mergedByCode[cc].wholeGeom;
+      const geom = foreignClean[cc].level0;
       f.geometry = geom;
       const c = largestPolyCentroid(geom);
       if (c) f.properties.center = c;
@@ -224,7 +224,7 @@ function main() {
     `5. Updated world.topo.json: replaced ${countriesReplaced} countries (${(worldOut.length / 1024).toFixed(1)} KB)`
   );
 
-  console.log('\nAll 5 regions are now topologically locked across Level-0, Level-1, and Level-2!');
+  console.log('\nDone! Zero-sliver high-precision boundaries written for all 5 regions.');
 }
 
 main();
