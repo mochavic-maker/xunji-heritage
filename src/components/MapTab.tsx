@@ -731,30 +731,50 @@ export const MapTab: React.FC = () => {
     [selectedRegionId, resolveRegionById]
   );
 
-  // Lazily load county-level visual boundaries (display-only, no check-in or item grouping)
-  // whenever a non-municipality Mainland prefecture-level city is selected.
+  // Lazily load display-only sub-region boundaries (no check-in or item grouping)
+  // for: Mainland non-municipality prefecture cities, Taiwan counties/cities,
+  // and Japan (392) / South Korea (410) / North Korea (408) / Vietnam (704) Admin-1 units.
   const [selectedCityCounties, setSelectedCityCounties] = useState<MapRegionFeature[]>([]);
 
   useEffect(() => {
     const props = selectedRegion?.props;
-    if (
-      !selectedRegion ||
-      !props ||
-      props.level !== 'city' ||
-      !props.adcode ||
-      !props.adcode.endsWith('00') ||
-      !props.parentCode ||
-      props.parentCode === '710000'
+    if (!selectedRegion || !props) {
+      setSelectedCityCounties([]);
+      return;
+    }
+
+    let bucketKey: string | null = null;
+    if (props.level === 'city' && props.parentCode === '710000') {
+      bucketKey = '710000';
+    } else if (
+      props.level === 'city' &&
+      props.adcode &&
+      props.adcode.endsWith('00') &&
+      props.parentCode
     ) {
+      bucketKey = props.parentCode;
+    } else if (
+      props.level === 'admin1' &&
+      props.countryCode &&
+      (props.countryCode === '392' ||
+        props.countryCode === '410' ||
+        props.countryCode === '408' ||
+        props.countryCode === '704')
+    ) {
+      bucketKey = props.countryCode;
+    }
+
+    if (!bucketKey) {
       setSelectedCityCounties([]);
       return;
     }
 
     let cancelled = false;
-    const cityId = selectedRegion.id;
-    loadProvinceCounties(props.parentCode).then((byCity) => {
+    const parentId = selectedRegion.id;
+    loadProvinceCounties(bucketKey).then((byParent) => {
       if (cancelled) return;
-      setSelectedCityCounties(byCity[cityId] || []);
+      const list = byParent[parentId] || [];
+      setSelectedCityCounties(list.length > 1 ? list : []);
     });
 
     return () => {
@@ -1786,8 +1806,8 @@ export const MapTab: React.FC = () => {
                       </g>
                     )}
 
-                    {/* Layer 3b: Display-only County/District Borders inside selected non-municipality prefecture city */}
-                    {selectedCityCounties.length > 0 && chinaVisibleInCopy && (
+                    {/* Layer 3b: Display-only Sub-region Borders (Mainland prefecture cities, Taiwan counties/cities, JP/KR/KP/VN admin-1) */}
+                    {selectedCityCounties.length > 0 && (
                       <g className="map-layer-city-counties" pointerEvents="none">
                         {selectedCityCounties.map((county) => (
                           <path

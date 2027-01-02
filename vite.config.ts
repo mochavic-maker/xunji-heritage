@@ -81,7 +81,7 @@ export default defineConfig({
             options: {
               cacheName: 'xunji-china-counties-v1',
               expiration: {
-                maxEntries: 40,
+                maxEntries: 50,
                 maxAgeSeconds: 365 * 24 * 60 * 60,
               },
             },
