@@ -9,7 +9,6 @@ import {
   EyeOff,
   Globe2,
   Home,
-  Image as ImageIcon,
   MapPin,
   Search,
   Star,
@@ -29,8 +28,9 @@ import type {
   HeritageItem,
   MapMarkRecord,
   MapMarkStatus,
-  PostRecord,
+  WeiboLinkRecord,
 } from '../types/heritage';
+import { WeiboRowBadge } from './WeiboBadge';
 
 export const STATUS_CONFIG: Record<
   MapMarkStatus,
@@ -965,7 +965,7 @@ interface RegionHeritageModalProps {
   region: MapRegionFeature | null;
   items: HeritageItem[];
   checkins: Record<string, CheckinRecord>;
-  postsByItemId: Record<string, PostRecord[]>;
+  weiboLinksByItemId: Record<string, WeiboLinkRecord[]>;
   onToggleCheckin: (itemId: string) => Promise<void>;
   onOpenItemDetail: (itemId: string) => void;
   onClose: () => void;
@@ -978,7 +978,7 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
   region,
   items,
   checkins,
-  postsByItemId,
+  weiboLinksByItemId,
   onToggleCheckin,
   onOpenItemDetail,
   onClose,
@@ -1167,7 +1167,7 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
               {visibleSlice.map((item) => {
                 const isChecked = Boolean(checkins[item.id]);
                 const listMeta = LIST_META_MAP[item.listId];
-                const refCount = postsByItemId[item.id]?.length || 0;
+                const boundLinks = weiboLinksByItemId[item.id] || [];
                 return (
                   <div
                     key={item.id}
@@ -1192,12 +1192,6 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
                     >
                       <div className="heritage-row-title-line">
                         <span className="heritage-row-name">{item.name}</span>
-                        {refCount > 0 && (
-                          <span className="post-ref-badge">
-                            <ImageIcon size={11} />
-                            {refCount}
-                          </span>
-                        )}
                       </div>
                       <div className="heritage-row-meta">
                         {listMeta && (
@@ -1210,6 +1204,11 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
                         {item.eraOrYear && <span>{item.eraOrYear}</span>}
                       </div>
                     </button>
+
+                    <WeiboRowBadge
+                      links={boundLinks}
+                      onOpenMultiple={() => onOpenItemDetail(item.id)}
+                    />
                   </div>
                 );
               })}

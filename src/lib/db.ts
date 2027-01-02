@@ -3,20 +3,15 @@ import type {
   CheckinRecord,
   MapMarkRecord,
   MapMarkStatus,
-  PhotoRecord,
-  PostRecord,
   StorageStats,
+  WeiboLinkRecord,
 } from '../types/heritage';
 
 interface XunjiDBSchema extends DBSchema {
-  posts: {
+  weiboLinks: {
     key: string;
-    value: PostRecord;
-    indexes: { 'by-created': number };
-  };
-  photos: {
-    key: string;
-    value: PhotoRecord;
+    value: WeiboLinkRecord;
+    indexes: { 'by-item': string };
   };
   checkins: {
     key: string;
@@ -29,7 +24,7 @@ interface XunjiDBSchema extends DBSchema {
 }
 
 const DB_NAME = 'xunji-heritage-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBPDatabase<XunjiDBSchema>> | null = null;
 
@@ -37,18 +32,15 @@ export function getDB(): Promise<IDBPDatabase<XunjiDBSchema>> {
   if (!dbPromise) {
     dbPromise = openDB<XunjiDBSchema>(DB_NAME, DB_VERSION, {
       upgrade(db) {
-        if (!db.objectStoreNames.contains('posts')) {
-          const postStore = db.createObjectStore('posts', { keyPath: 'id' });
-          postStore.createIndex('by-created', 'createdAt');
-        }
-        if (!db.objectStoreNames.contains('photos')) {
-          db.createObjectStore('photos', { keyPath: 'id' });
-        }
         if (!db.objectStoreNames.contains('checkins')) {
           db.createObjectStore('checkins', { keyPath: 'itemId' });
         }
         if (!db.objectStoreNames.contains('mapMarks')) {
           db.createObjectStore('mapMarks', { keyPath: 'regionId' });
+        }
+        if (!db.objectStoreNames.contains('weiboLinks')) {
+          const store = db.createObjectStore('weiboLinks', { keyPath: 'id' });
+          store.createIndex('by-item', 'itemId');
         }
       },
     });
@@ -68,87 +60,34 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false;
 }
 
-// ---- Posts ----
+// ---- Weibo Links ----
 
-export async function getAllPosts(): Promise<PostRecord[]> {
+export async function getAllWeiboLinks(): Promise<WeiboLinkRecord[]> {
   const db = await getDB();
-  const posts = await db.getAll('posts');
-  return posts.sort((a, b) => {
-    if (a.visitDate !== b.visitDate) return b.visitDate.localeCompare(a.visitDate);
-    return b.createdAt - a.createdAt;
-  });
+  const rows = await db.getAll('weiboLinks');
+  return rows.sort((a, b) => b.createdAt - a.createdAt);
 }
 
-export async function savePost(
-  post: PostRecord,
-  newPhotos: PhotoRecord[] = [],
-  removedPhotoIds: string[] = []
-): Promise<void> {
+export async function addWeiboLink(link: WeiboLinkRecord): Promise<void> {
   const db = await getDB();
-  const tx = db.transaction(['posts', 'photos', 'checkins'], 'readwrite');
-  const postStore = tx.objectStore('posts');
-  const photoStore = tx.objectStore('photos');
-  const checkinStore = tx.objectStore('checkins');
+  const tx = db.transaction(['weiboLinks', 'checkins'], 'readwrite');
+  await tx.objectStore('weiboLinks').put(link);
 
-  for (const photo of newPhotos) {
-    await photoStore.put(photo);
-  }
-  for (const oldId of removedPhotoIds) {
-    await photoStore.delete(oldId);
-  }
-  await postStore.put(post);
-
-  // Auto-mark every linked heritage item as checked in
-  const now = Date.now();
-  for (const itemId of post.linkedItemIds) {
-    const existing = await checkinStore.get(itemId);
-    if (!existing) {
-      await checkinStore.put({
-        itemId,
-        checkedAt: now,
-        source: 'post',
-      });
-    }
-  }
-
-  await tx.done;
-}
-
-export async function deletePost(postId: string): Promise<void> {
-  const db = await getDB();
-  const existing = await db.get('posts', postId);
-  if (!existing) return;
-
-  const tx = db.transaction(['posts', 'photos'], 'readwrite');
-  await tx.objectStore('posts').delete(postId);
-  for (const photoId of existing.photoIds) {
-    await tx.objectStore('photos').delete(photoId);
+  // Automatically mark the linked heritage item as checked-in
+  const existing = await tx.objectStore('checkins').get(link.itemId);
+  if (!existing) {
+    await tx.objectStore('checkins').put({
+      itemId: link.itemId,
+      checkedAt: link.createdAt,
+      source: 'weibo',
+    });
   }
   await tx.done;
 }
 
-// ---- Photos ----
-
-export async function getPhoto(photoId: string): Promise<PhotoRecord | undefined> {
+export async function deleteWeiboLink(linkId: string): Promise<void> {
   const db = await getDB();
-  return db.get('photos', photoId);
-}
-
-export async function getPhotosMap(photoIds: string[]): Promise<Map<string, PhotoRecord>> {
-  const db = await getDB();
-  const map = new Map<string, PhotoRecord>();
-  await Promise.all(
-    photoIds.map(async (id) => {
-      const rec = await db.get('photos', id);
-      if (rec) map.set(id, rec);
-    })
-  );
-  return map;
-}
-
-export async function getAllPhotos(): Promise<PhotoRecord[]> {
-  const db = await getDB();
-  return db.getAll('photos');
+  await db.delete('weiboLinks', linkId);
 }
 
 // ---- Checkins ----
@@ -205,13 +144,11 @@ export async function setMapMark(
 
 export async function getStorageStats(): Promise<StorageStats> {
   const db = await getDB();
-  const [posts, photos, checkins, mapMarks] = await Promise.all([
-    db.getAll('posts'),
-    db.getAll('photos'),
+  const [weiboLinks, checkins, mapMarks] = await Promise.all([
+    db.getAll('weiboLinks'),
     db.getAll('checkins'),
     db.getAll('mapMarks'),
   ]);
-  const photoBytes = photos.reduce((acc, p) => acc + (p.sizeBytes || 0), 0);
 
   let quotaBytes: number | undefined;
   let usageBytes: number | undefined;
@@ -231,11 +168,9 @@ export async function getStorageStats(): Promise<StorageStats> {
   }
 
   return {
-    postCount: posts.length,
-    photoCount: photos.length,
+    weiboLinkCount: weiboLinks.length,
     checkinCount: checkins.length,
     mapMarkCount: mapMarks.length,
-    photoBytes,
     quotaBytes,
     usageBytes,
     persisted,
@@ -243,24 +178,19 @@ export async function getStorageStats(): Promise<StorageStats> {
 }
 
 export async function replaceAllData(data: {
-  posts: PostRecord[];
-  photos: PhotoRecord[];
+  weiboLinks: WeiboLinkRecord[];
   checkins: CheckinRecord[];
   mapMarks?: MapMarkRecord[];
 }): Promise<void> {
   const db = await getDB();
-  const tx = db.transaction(['posts', 'photos', 'checkins', 'mapMarks'], 'readwrite');
+  const tx = db.transaction(['weiboLinks', 'checkins', 'mapMarks'], 'readwrite');
   await Promise.all([
-    tx.objectStore('posts').clear(),
-    tx.objectStore('photos').clear(),
+    tx.objectStore('weiboLinks').clear(),
     tx.objectStore('checkins').clear(),
     tx.objectStore('mapMarks').clear(),
   ]);
-  for (const p of data.photos) {
-    await tx.objectStore('photos').put(p);
-  }
-  for (const post of data.posts) {
-    await tx.objectStore('posts').put(post);
+  for (const w of data.weiboLinks) {
+    await tx.objectStore('weiboLinks').put(w);
   }
   for (const c of data.checkins) {
     await tx.objectStore('checkins').put(c);
@@ -272,18 +202,17 @@ export async function replaceAllData(data: {
 }
 
 export async function mergeImportedData(data: {
-  posts: PostRecord[];
-  photos: PhotoRecord[];
+  weiboLinks: WeiboLinkRecord[];
   checkins: CheckinRecord[];
   mapMarks?: MapMarkRecord[];
 }): Promise<void> {
   const db = await getDB();
-  const tx = db.transaction(['posts', 'photos', 'checkins', 'mapMarks'], 'readwrite');
-  for (const p of data.photos) {
-    await tx.objectStore('photos').put(p);
-  }
-  for (const post of data.posts) {
-    await tx.objectStore('posts').put(post);
+  const tx = db.transaction(['weiboLinks', 'checkins', 'mapMarks'], 'readwrite');
+  for (const w of data.weiboLinks) {
+    const existing = await tx.objectStore('weiboLinks').get(w.id);
+    if (!existing) {
+      await tx.objectStore('weiboLinks').put(w);
+    }
   }
   for (const c of data.checkins) {
     const existing = await tx.objectStore('checkins').get(c.itemId);

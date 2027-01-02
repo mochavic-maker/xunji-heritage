@@ -41,6 +41,9 @@
   --ochre: #8F4F2B;
   --ochre-soft: rgba(143, 79, 43, 0.105);
 
+  --teal: #1E7A74;
+  --teal-soft: rgba(30, 122, 116, 0.11);
+
   /* Typography */
   --font-serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif CN", Georgia, serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Microsoft YaHei", sans-serif;
@@ -3105,4 +3108,233 @@ img {
   font-weight: 500;
   opacity: 0.78;
   margin-left: 2px;
+}
+
+/* ============================================================
+   Teal Theme (省保单位) & Weibo Link Binding UI
+   ============================================================ */
+
+.list-tab-card.theme-teal.active {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: #FFFFFF;
+}
+
+.progress-banner.theme-teal {
+  background: linear-gradient(135deg, #1E7A74 0%, #155B56 100%);
+}
+
+.heritage-pill.theme-teal,
+.map-heritage-mini-chip.theme-teal {
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+
+.map-poi-filter-chip.active.theme-teal,
+.map-poi-pin.size-dot.theme-teal,
+.map-poi-pin.venue-stack.theme-teal {
+  background: var(--teal);
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+/* Clickable Weibo Row Badge */
+.weibo-row-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(230, 22, 45, 0.09);
+  border: 1px solid rgba(230, 22, 45, 0.22);
+  color: #D01428;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+  flex-shrink: 0;
+  align-self: center;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.weibo-row-badge:active {
+  transform: scale(0.92);
+  background: rgba(230, 22, 45, 0.18);
+}
+
+/* ItemDetailSheet Weibo Binding Form & Cards */
+.weibo-bind-form {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weibo-bind-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.weibo-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.weibo-input-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.weibo-url-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px 0 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-size: 13px;
+}
+
+.weibo-url-input:focus,
+.weibo-note-input:focus {
+  outline: none;
+  border-color: var(--cinnabar);
+  background: var(--bg-surface);
+}
+
+.weibo-bind-submit-btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: #E6162D;
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.weibo-bind-submit-btn:disabled {
+  opacity: 0.45;
+}
+
+.weibo-note-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+}
+
+.weibo-bind-error {
+  font-size: 12px;
+  color: var(--cinnabar);
+  line-height: 1.4;
+}
+
+.weibo-links-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weibo-link-card {
+  display: flex;
+  align-items: center;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.weibo-link-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  text-decoration: none;
+  color: inherit;
+}
+
+.weibo-link-main:active {
+  background: var(--bg-canvas);
+}
+
+.weibo-link-emblem {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(230, 22, 45, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.weibo-link-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.weibo-link-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weibo-link-url {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.weibo-link-date {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.weibo-link-ext {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.weibo-link-del-btn {
+  width: 40px;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+  border-left: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+
+.weibo-link-del-btn:active {
+  background: var(--cinnabar-soft);
+  color: var(--cinnabar);
 }

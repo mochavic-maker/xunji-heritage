@@ -1,16 +1,13 @@
 import React from 'react';
-import { BookMarked, Compass, HardDrive, Map as MapIcon, Plus } from 'lucide-react';
+import { BookMarked, HardDrive, Map as MapIcon } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
-import { FeedTab } from './components/FeedTab';
 import { ItemDetailSheet } from './components/ItemDetailSheet';
 import { ListsTab } from './components/ListsTab';
 import { MapTab } from './components/MapTab';
-import { PhotoLightbox } from './components/PhotoLightbox';
-import { PostComposer } from './components/PostComposer';
 import { SettingsSheet } from './components/SettingsSheet';
 
 const AppShell: React.FC = () => {
-  const { activeTab, setActiveTab, openComposer, setSettingsOpen, composerState, toastMessage } = useApp();
+  const { activeTab, setActiveTab, setSettingsOpen, toastMessage } = useApp();
   const isMapTab = activeTab === 'map';
 
   return (
@@ -24,24 +21,11 @@ const AppShell: React.FC = () => {
               </div>
               <div>
                 <h1 className="brand-title">寻迹</h1>
-                <div className="brand-sub">
-                  {activeTab === 'feed' ? '九宫格文博手账' : '文物与世界遗产名录'}
-                </div>
+                <div className="brand-sub">九大文化遗产名录与足迹地图</div>
               </div>
             </div>
 
             <div className="header-actions">
-              <button
-                id="nav-compose-btn"
-                type="button"
-                className="header-compose-btn"
-                aria-label="发布九宫格动态"
-                onClick={() => openComposer()}
-              >
-                <Plus size={15} strokeWidth={2.6} />
-                <span>记动态</span>
-              </button>
-
               <button
                 id="header-backup-btn"
                 type="button"
@@ -58,22 +42,11 @@ const AppShell: React.FC = () => {
       )}
 
       <main className={`main-content ${isMapTab ? 'map-main' : ''}`}>
-        {activeTab === 'feed' && <FeedTab />}
         {activeTab === 'lists' && <ListsTab />}
         {activeTab === 'map' && <MapTab />}
       </main>
 
       <nav className={`bottom-tabbar ${isMapTab ? 'map-tabbar' : ''}`} aria-label="主导航">
-        <button
-          id="nav-tab-feed"
-          type="button"
-          className={`tab-btn ${activeTab === 'feed' ? 'active' : ''}`}
-          onClick={() => setActiveTab('feed')}
-        >
-          <Compass size={21} strokeWidth={activeTab === 'feed' ? 2.3 : 1.8} />
-          <span>动态</span>
-        </button>
-
         <button
           id="nav-tab-lists"
           type="button"
@@ -96,9 +69,7 @@ const AppShell: React.FC = () => {
       </nav>
 
       {/* Overlays */}
-      {composerState && <PostComposer />}
       <ItemDetailSheet />
-      <PhotoLightbox />
       <SettingsSheet />
 
       {toastMessage && (

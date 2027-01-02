@@ -1,36 +1,25 @@
 import JSZip from 'jszip';
-import type { CheckinRecord, MapMarkRecord, PhotoRecord, PostRecord } from '../types/heritage';
+import type { CheckinRecord, MapMarkRecord, WeiboLinkRecord } from '../types/heritage';
 import {
   getAllCheckins,
   getAllMapMarks,
-  getAllPhotos,
-  getAllPosts,
+  getAllWeiboLinks,
   mergeImportedData,
   replaceAllData,
 } from './db';
 
-interface BackupPhotoMeta {
-  id: string;
-  width: number;
-  height: number;
-  sizeBytes: number;
-  createdAt: number;
-}
-
 interface BackupManifest {
   app: 'xunji-heritage';
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   exportedAt: string;
-  posts: PostRecord[];
+  weiboLinks?: WeiboLinkRecord[];
   checkins: CheckinRecord[];
   mapMarks?: MapMarkRecord[];
-  photos: BackupPhotoMeta[];
 }
 
 export async function exportFullBackupZip(): Promise<{ filename: string; blob: Blob }> {
-  const [posts, photos, checkinsMap, mapMarksMap] = await Promise.all([
-    getAllPosts(),
-    getAllPhotos(),
+  const [weiboLinks, checkinsMap, mapMarksMap] = await Promise.all([
+    getAllWeiboLinks(),
     getAllCheckins(),
     getAllMapMarks(),
   ]);
@@ -40,33 +29,18 @@ export async function exportFullBackupZip(): Promise<{ filename: string; blob: B
   const zip = new JSZip();
   const manifest: BackupManifest = {
     app: 'xunji-heritage',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
-    posts,
+    weiboLinks,
     checkins,
     mapMarks,
-    photos: photos.map((p) => ({
-      id: p.id,
-      width: p.width,
-      height: p.height,
-      sizeBytes: p.sizeBytes,
-      createdAt: p.createdAt,
-    })),
   };
 
   zip.file('manifest.json', JSON.stringify(manifest, null, 2));
-  const photosFolder = zip.folder('photos');
-  if (photosFolder) {
-    for (const photo of photos) {
-      photosFolder.file(`${photo.id}_full.jpg`, photo.fullBlob);
-      photosFolder.file(`${photo.id}_thumb.jpg`, photo.thumbBlob);
-    }
-  }
 
-  // Store-only (no re-compressing JPEGs) makes ZIP generation instant on iPhone
   const blob = await zip.generateAsync({
     type: 'blob',
-    compression: 'STORE',
+    compression: 'DEFLATE',
   });
 
   const now = new Date();
@@ -91,7 +65,7 @@ export function triggerFileDownload(blob: Blob, filename: string): void {
 export async function importFullBackupZip(
   file: File,
   mode: 'merge' | 'replace'
-): Promise<{ postCount: number; photoCount: number; checkinCount: number; mapMarkCount: number }> {
+): Promise<{ weiboLinkCount: number; checkinCount: number; mapMarkCount: number }> {
   const zip = await JSZip.loadAsync(file);
   const manifestFile = zip.file('manifest.json');
   if (!manifestFile) {
@@ -100,37 +74,14 @@ export async function importFullBackupZip(
 
   const rawText = await manifestFile.async('string');
   const manifest = JSON.parse(rawText) as BackupManifest;
-  if (manifest.app !== 'xunji-heritage' || !Array.isArray(manifest.posts)) {
+  if (manifest.app !== 'xunji-heritage' || !Array.isArray(manifest.checkins)) {
     throw new Error('备份文件格式不匹配，请选择「寻迹」导出的 .zip 备份包');
   }
 
-  const photos: PhotoRecord[] = [];
-  for (const meta of manifest.photos || []) {
-    const fullEntry = zip.file(`photos/${meta.id}_full.jpg`);
-    const thumbEntry = zip.file(`photos/${meta.id}_thumb.jpg`);
-    if (!fullEntry || !thumbEntry) continue;
-    const [fullArr, thumbArr] = await Promise.all([
-      fullEntry.async('arraybuffer'),
-      thumbEntry.async('arraybuffer'),
-    ]);
-    const fullBlob = new Blob([fullArr], { type: 'image/jpeg' });
-    const thumbBlob = new Blob([thumbArr], { type: 'image/jpeg' });
-    photos.push({
-      id: meta.id,
-      fullBlob,
-      thumbBlob,
-      width: meta.width,
-      height: meta.height,
-      sizeBytes: fullBlob.size + thumbBlob.size,
-      createdAt: meta.createdAt || Date.now(),
-    });
-  }
-
   const payload = {
-    posts: manifest.posts || [],
+    weiboLinks: Array.isArray(manifest.weiboLinks) ? manifest.weiboLinks : [],
     checkins: manifest.checkins || [],
     mapMarks: Array.isArray(manifest.mapMarks) ? manifest.mapMarks : [],
-    photos,
   };
 
   if (mode === 'replace') {
@@ -140,8 +91,7 @@ export async function importFullBackupZip(
   }
 
   return {
-    postCount: payload.posts.length,
-    photoCount: photos.length,
+    weiboLinkCount: payload.weiboLinks.length,
     checkinCount: payload.checkins.length,
     mapMarkCount: payload.mapMarks.length,
   };

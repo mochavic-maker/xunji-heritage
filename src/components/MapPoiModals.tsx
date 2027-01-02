@@ -3,7 +3,6 @@ import {
   BookMarked,
   Compass,
   Crosshair,
-  Image as ImageIcon,
   LocateFixed,
   MapPin,
   Navigation,
@@ -18,7 +17,8 @@ import {
   haversineKm,
 } from '../lib/geo';
 import type { RenderedPoiCluster } from '../lib/poiCluster';
-import type { CheckinRecord, HeritageItem, PostRecord } from '../types/heritage';
+import type { CheckinRecord, HeritageItem, WeiboLinkRecord } from '../types/heritage';
+import { WeiboRowBadge } from './WeiboBadge';
 
 // ============================================================
 // 1. POI Spot / Same-Venue Drawer Modal
@@ -27,7 +27,7 @@ import type { CheckinRecord, HeritageItem, PostRecord } from '../types/heritage'
 interface PoiSpotModalProps {
   cluster: RenderedPoiCluster | null;
   checkins: Record<string, CheckinRecord>;
-  postsByItemId: Record<string, PostRecord[]>;
+  weiboLinksByItemId: Record<string, WeiboLinkRecord[]>;
   onToggleCheckin: (itemId: string) => Promise<void>;
   onOpenItemDetail: (itemId: string) => void;
   onClose: () => void;
@@ -38,7 +38,7 @@ const POI_PAGE_SIZE = 50;
 export const PoiSpotModal: React.FC<PoiSpotModalProps> = ({
   cluster,
   checkins,
-  postsByItemId,
+  weiboLinksByItemId,
   onToggleCheckin,
   onOpenItemDetail,
   onClose,
@@ -258,7 +258,7 @@ export const PoiSpotModal: React.FC<PoiSpotModalProps> = ({
               {visibleSlice.map((item) => {
                 const isChecked = Boolean(checkins[item.id]);
                 const listMeta = LIST_META_MAP[item.listId];
-                const refCount = postsByItemId[item.id]?.length || 0;
+                const boundLinks = weiboLinksByItemId[item.id] || [];
                 return (
                   <div key={item.id} className={`heritage-row ${isChecked ? 'checked' : ''}`}>
                     <button
@@ -282,12 +282,6 @@ export const PoiSpotModal: React.FC<PoiSpotModalProps> = ({
                     >
                       <div className="heritage-row-title-line">
                         <span className="heritage-row-name">{item.name}</span>
-                        {refCount > 0 && (
-                          <span className="post-ref-badge">
-                            <ImageIcon size={11} />
-                            {refCount}
-                          </span>
-                        )}
                       </div>
                       <div className="heritage-row-meta">
                         {listMeta && (
@@ -300,6 +294,11 @@ export const PoiSpotModal: React.FC<PoiSpotModalProps> = ({
                         {item.eraOrYear && <span>{item.eraOrYear}</span>}
                       </div>
                     </button>
+
+                    <WeiboRowBadge
+                      links={boundLinks}
+                      onOpenMultiple={() => onOpenItemDetail(item.id)}
+                    />
                   </div>
                 );
               })}
@@ -329,7 +328,7 @@ interface NearbyHeritageModalProps {
   open: boolean;
   allItems: HeritageItem[];
   checkins: Record<string, CheckinRecord>;
-  postsByItemId: Record<string, PostRecord[]>;
+  weiboLinksByItemId: Record<string, WeiboLinkRecord[]>;
   userLocation: { lat: number; lng: number } | null;
   mapCenter: { lat: number; lng: number };
   locating: boolean;
@@ -353,7 +352,7 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
   open,
   allItems,
   checkins,
-  postsByItemId,
+  weiboLinksByItemId,
   userLocation,
   mapCenter,
   locating,
@@ -551,7 +550,7 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
               {visibleRows.map(({ item, distKm }) => {
                 const isChecked = Boolean(checkins[item.id]);
                 const listMeta = LIST_META_MAP[item.listId];
-                const refCount = postsByItemId[item.id]?.length || 0;
+                const boundLinks = weiboLinksByItemId[item.id] || [];
                 const { amapUrl } = buildNavigationUrls(
                   item.lat!,
                   item.lng!,
@@ -582,12 +581,10 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
                       <div className="heritage-row-title-line">
                         <span className="heritage-row-name">{item.name}</span>
                         <span className="map-nearby-dist-pill">{formatDistance(distKm)}</span>
-                        {refCount > 0 && (
-                          <span className="post-ref-badge">
-                            <ImageIcon size={11} />
-                            {refCount}
-                          </span>
-                        )}
+                        <WeiboRowBadge
+                          links={boundLinks}
+                          onOpenMultiple={() => onOpenItemDetail(item.id)}
+                        />
                       </div>
                       <div className="heritage-row-meta">
                         {listMeta && (

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Image as ImageIcon, RotateCcw, Search, X } from 'lucide-react';
+import { ChevronRight, RotateCcw, Search, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getCheckedStampChar, HERITAGE_LISTS } from '../data/listRegistry';
+import { WeiboRowBadge } from './WeiboBadge';
 
 const PAGE_SIZE = 60;
 
@@ -11,7 +12,7 @@ export const ListsTab: React.FC = () => {
     listsLoading,
     listsError,
     checkins,
-    postsByItemId,
+    weiboLinksByItemId,
     toggleCheckin,
     openItemDetail,
     showToast,
@@ -308,7 +309,7 @@ export const ListsTab: React.FC = () => {
         <div className="heritage-list">
           {displayedItems.map((item) => {
             const isChecked = Boolean(checkins[item.id]);
-            const refPosts = postsByItemId[item.id] || [];
+            const boundLinks = weiboLinksByItemId[item.id] || [];
             return (
               <div
                 key={item.id}
@@ -333,16 +334,16 @@ export const ListsTab: React.FC = () => {
                     <span className="heritage-row-name">{item.name}</span>
                   </div>
                   <div className="heritage-row-meta">
+                    {activeListId === 'shengbao' && item.group3 && (
+                      <span className="meta-tag">{item.group3}</span>
+                    )}
                     {item.location && <span className="meta-tag">{item.location}</span>}
                     {item.group2 && <span className="meta-tag">{item.group2}</span>}
                     {item.eraOrYear && <span>{item.eraOrYear}</span>}
                   </div>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => openItemDetail(item.id)}
-                  aria-label={`查看 ${item.name} 详情`}
+                <div
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -351,14 +352,19 @@ export const ListsTab: React.FC = () => {
                     flexShrink: 0,
                   }}
                 >
-                  {refPosts.length > 0 && (
-                    <span className="post-ref-badge">
-                      <ImageIcon size={11} />
-                      {refPosts.length}
-                    </span>
-                  )}
-                  <ChevronRight size={17} />
-                </button>
+                  <WeiboRowBadge
+                    links={boundLinks}
+                    onOpenMultiple={() => openItemDetail(item.id)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => openItemDetail(item.id)}
+                    aria-label={`查看 ${item.name} 详情`}
+                    style={{ display: 'inline-flex', alignItems: 'center', color: 'inherit' }}
+                  >
+                    <ChevronRight size={17} />
+                  </button>
+                </div>
               </div>
             );
           })}

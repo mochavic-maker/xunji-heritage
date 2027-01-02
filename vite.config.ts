@@ -16,6 +16,7 @@ export default defineConfig({
         'icons/icon-512.png',
         'data/world-heritage.json',
         'data/guobao.json',
+        'data/shengbao.json',
         'data/forbidden-195.json',
         'data/taiwan-guobao.json',
         'data/japan-kokuhou.json',
@@ -30,7 +31,7 @@ export default defineConfig({
       manifest: {
         name: '寻迹 · 文物与世界遗产打卡手账',
         short_name: '寻迹',
-        description: '九宫格文博动态、八大文化遗产名录与全球足迹离线打卡应用',
+        description: '九大文化遗产名录、微博关联打卡与全球足迹离线地图应用',
         lang: 'zh-CN',
         id: '/xunji-heritage/',
         start_url: '/xunji-heritage/',
@@ -68,7 +69,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,json}'],
-        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+        maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,

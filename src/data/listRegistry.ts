@@ -35,6 +35,20 @@ export const HERITAGE_LISTS: HeritageListMeta[] = [
     },
   },
   {
+    id: 'shengbao',
+    name: '中国省级文物保护单位',
+    shortName: '省保单位',
+    subtitle: '全国 31 省、自治区、直辖市省级（市保/区保）文物保护单位名录，省内严格按公布批次先后排序',
+    totalCount: 26833,
+    dataUrl: './data/shengbao.json',
+    theme: 'teal',
+    filterLabels: {
+      group1: '省份',
+      group2: '类别',
+      group3: '批次',
+    },
+  },
+  {
     id: 'forbidden-195',
     name: '195件禁止出境文物',
     shortName: '禁止出境文物',
@@ -134,6 +148,7 @@ const GUOBAO_BATCH_CHAR: Record<string, string> = {
 /** Returns the Chinese seal character displayed inside the red check-in stamp box when checked */
 export function getCheckedStampChar(item: HeritageItem): string {
   if (item.listId === 'world-heritage') return '世';
+  if (item.listId === 'shengbao') return '省';
   if (item.listId === 'forbidden-195') return '中';
   if (item.listId === 'taiwan-guobao') return '台';
   if (item.listId === 'japan-kokuhou') return '日';

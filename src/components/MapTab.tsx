@@ -98,7 +98,7 @@ export const MapTab: React.FC = () => {
     allItems,
     itemsById,
     checkins,
-    postsByItemId,
+    weiboLinksByItemId,
     toggleCheckin,
     openItemDetail,
     pendingMapItemId,
@@ -897,8 +897,11 @@ export const MapTab: React.FC = () => {
     expandedCountryCode,
   ]);
 
-  // Pre-project & group all heritage items with WGS-84 coordinates once (<10ms)
-  const allPoiSpots = useMemo(() => buildProjectedPoiSpots(allItems), [allItems]);
+  // Pre-project & group all heritage items with WGS-84 coordinates lazily when 文物点 is enabled
+  const allPoiSpots = useMemo(
+    () => (showPois ? buildProjectedPoiSpots(allItems) : []),
+    [showPois, allItems]
+  );
 
   // Viewport-culled spatial grid clusters for smooth 60fps mobile rendering
   const visiblePoiClusters = useMemo(() => {
@@ -1699,7 +1702,7 @@ export const MapTab: React.FC = () => {
         region={selectedRegion}
         items={selectedRegionHeritageItems}
         checkins={checkins}
-        postsByItemId={postsByItemId}
+        weiboLinksByItemId={weiboLinksByItemId}
         onToggleCheckin={async (itemId) => {
           const wasChecked = Boolean(checkins[itemId]);
           await toggleCheckin(itemId);
@@ -1713,7 +1716,7 @@ export const MapTab: React.FC = () => {
       <PoiSpotModal
         cluster={activePoiCluster}
         checkins={checkins}
-        postsByItemId={postsByItemId}
+        weiboLinksByItemId={weiboLinksByItemId}
         onToggleCheckin={async (itemId) => {
           const wasChecked = Boolean(checkins[itemId]);
           await toggleCheckin(itemId);
@@ -1728,7 +1731,7 @@ export const MapTab: React.FC = () => {
         open={nearbyOpen}
         allItems={allItems}
         checkins={checkins}
-        postsByItemId={postsByItemId}
+        weiboLinksByItemId={weiboLinksByItemId}
         userLocation={userLocation}
         mapCenter={currentMapCenter}
         locating={locatingGps}

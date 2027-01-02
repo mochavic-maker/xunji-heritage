@@ -6,7 +6,7 @@ export interface HeritageListMeta {
   totalCount: number;
   dataUrl: string;
   /** Thematic badge accent style key */
-  theme: 'cinnabar' | 'bronze' | 'jade' | 'indigo' | 'plum' | 'celadon' | 'slate' | 'ochre';
+  theme: 'cinnabar' | 'bronze' | 'jade' | 'indigo' | 'plum' | 'celadon' | 'slate' | 'ochre' | 'teal';
   filterLabels: {
     group1: string;
     group2: string;
@@ -45,32 +45,22 @@ export interface HeritageItem extends RawHeritageItem {
   _haystack: string;
 }
 
-export interface PhotoRecord {
+export interface WeiboLinkRecord {
   id: string;
-  thumbBlob: Blob;
-  fullBlob: Blob;
-  width: number;
-  height: number;
-  sizeBytes: number;
+  itemId: string;
+  /** Normalized Weibo post URL (e.g. https://weibo.com/6768684837/5381157883216911) */
+  url: string;
+  /** Optional short note or pasted share caption */
+  note?: string;
+  uid?: string;
+  mid?: string;
   createdAt: number;
-}
-
-export interface PostRecord {
-  id: string;
-  content: string;
-  photoIds: string[];
-  linkedItemIds: string[];
-  locationText?: string;
-  /** YYYY-MM-DD display date (defaults to today, editable for retroactive trips) */
-  visitDate: string;
-  createdAt: number;
-  updatedAt: number;
 }
 
 export interface CheckinRecord {
   itemId: string;
   checkedAt: number;
-  source: 'manual' | 'post';
+  source: 'manual' | 'weibo' | 'post';
 }
 
 export type MapMarkStatus = 'been' | 'lived' | 'want';
@@ -83,11 +73,9 @@ export interface MapMarkRecord {
 }
 
 export interface StorageStats {
-  postCount: number;
-  photoCount: number;
+  weiboLinkCount: number;
   checkinCount: number;
   mapMarkCount: number;
-  photoBytes: number;
   quotaBytes?: number;
   usageBytes?: number;
   persisted?: boolean;

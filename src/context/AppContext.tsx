@@ -1,12 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { HERITAGE_LISTS, loadAllLists } from '../data/listRegistry';
 import {
-  deletePost as dbDeletePost,
+  addWeiboLink as dbAddWeiboLink,
+  deleteWeiboLink as dbDeleteWeiboLink,
   getAllCheckins,
   getAllMapMarks,
-  getAllPosts,
+  getAllWeiboLinks,
   requestPersistentStorage,
-  savePost as dbSavePost,
   setMapMark as dbSetMapMark,
   toggleCheckin as dbToggleCheckin,
 } from '../lib/db';
@@ -15,21 +15,10 @@ import type {
   HeritageItem,
   MapMarkRecord,
   MapMarkStatus,
-  PhotoRecord,
-  PostRecord,
+  WeiboLinkRecord,
 } from '../types/heritage';
 
-export type ActiveTab = 'feed' | 'lists' | 'map';
-
-export interface LightboxState {
-  photoIds: string[];
-  index: number;
-}
-
-export interface ComposerLaunchState {
-  editingPost?: PostRecord;
-  prelinkedItemIds?: string[];
-}
+export type ActiveTab = 'lists' | 'map';
 
 interface AppContextValue {
   // Heritage datasets
@@ -40,16 +29,16 @@ interface AppContextValue {
   listsError: string | null;
 
   // User data (IndexedDB)
-  posts: PostRecord[];
+  weiboLinks: WeiboLinkRecord[];
+  weiboLinksByItemId: Record<string, WeiboLinkRecord[]>;
   checkins: Record<string, CheckinRecord>;
   mapMarks: Record<string, MapMarkRecord>;
-  postsByItemId: Record<string, PostRecord[]>;
   dataReady: boolean;
 
   // Actions
   refreshUserData: () => Promise<void>;
-  savePost: (post: PostRecord, newPhotos?: PhotoRecord[], removedPhotoIds?: string[]) => Promise<void>;
-  deletePost: (postId: string) => Promise<void>;
+  addWeiboLink: (link: WeiboLinkRecord) => Promise<void>;
+  deleteWeiboLink: (linkId: string) => Promise<void>;
   toggleCheckin: (itemId: string) => Promise<void>;
   setMapMark: (regionId: string, status: MapMarkStatus | null) => Promise<void>;
 
@@ -62,12 +51,6 @@ interface AppContextValue {
   pendingMapItemId: string | null;
   locateItemOnMap: (itemId: string) => void;
   clearPendingMapItem: () => void;
-  composerState: ComposerLaunchState | null;
-  openComposer: (opts?: ComposerLaunchState) => void;
-  closeComposer: () => void;
-  lightbox: LightboxState | null;
-  openLightbox: (photoIds: string[], index: number) => void;
-  closeLightbox: () => void;
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
   toastMessage: string | null;
@@ -81,16 +64,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [listsLoading, setListsLoading] = useState(true);
   const [listsError, setListsError] = useState<string | null>(null);
 
-  const [posts, setPosts] = useState<PostRecord[]>([]);
+  const [weiboLinks, setWeiboLinks] = useState<WeiboLinkRecord[]>([]);
   const [checkins, setCheckins] = useState<Record<string, CheckinRecord>>({});
   const [mapMarks, setMapMarks] = useState<Record<string, MapMarkRecord>>({});
   const [dataReady, setDataReady] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('lists');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [pendingMapItemId, setPendingMapItemId] = useState<string | null>(null);
-  const [composerState, setComposerState] = useState<ComposerLaunchState | null>(null);
-  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -105,12 +86,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [toastMessage]);
 
   const refreshUserData = useCallback(async () => {
-    const [loadedPosts, loadedCheckins, loadedMapMarks] = await Promise.all([
-      getAllPosts(),
+    const [loadedLinks, loadedCheckins, loadedMapMarks] = await Promise.all([
+      getAllWeiboLinks(),
       getAllCheckins(),
       getAllMapMarks(),
     ]);
-    setPosts(loadedPosts);
+    setWeiboLinks(loadedLinks);
     setCheckins(loadedCheckins);
     setMapMarks(loadedMapMarks);
     setDataReady(true);
@@ -151,45 +132,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { itemsById: map, allItems: flat };
   }, [listsById]);
 
-  const postsByItemId = useMemo(() => {
-    const idx: Record<string, PostRecord[]> = {};
-    for (const post of posts) {
-      for (const itemId of post.linkedItemIds) {
-        if (!idx[itemId]) idx[itemId] = [];
-        idx[itemId].push(post);
-      }
+  const weiboLinksByItemId = useMemo(() => {
+    const idx: Record<string, WeiboLinkRecord[]> = {};
+    for (const link of weiboLinks) {
+      if (!idx[link.itemId]) idx[link.itemId] = [];
+      idx[link.itemId].push(link);
     }
     return idx;
-  }, [posts]);
+  }, [weiboLinks]);
 
-  const savePost = useCallback(
-    async (post: PostRecord, newPhotos: PhotoRecord[] = [], removedPhotoIds: string[] = []) => {
-      await dbSavePost(post, newPhotos, removedPhotoIds);
+  const addWeiboLink = useCallback(
+    async (link: WeiboLinkRecord) => {
+      await dbAddWeiboLink(link);
       await refreshUserData();
     },
     [refreshUserData]
   );
 
-  const deletePost = useCallback(
-    async (postId: string) => {
-      await dbDeletePost(postId);
-      await refreshUserData();
-    },
-    [refreshUserData]
-  );
-
-  const toggleCheckin = useCallback(
-    async (itemId: string) => {
-      const next = await dbToggleCheckin(itemId);
-      setCheckins((prev) => {
-        const copy = { ...prev };
-        if (next) copy[itemId] = next;
-        else delete copy[itemId];
-        return copy;
-      });
+  const deleteWeiboLink = useCallback(
+    async (linkId: string) => {
+      await dbDeleteWeiboLink(linkId);
+      setWeiboLinks((prev) => prev.filter((l) => l.id !== linkId));
     },
     []
   );
+
+  const toggleCheckin = useCallback(async (itemId: string) => {
+    const next = await dbToggleCheckin(itemId);
+    setCheckins((prev) => {
+      const copy = { ...prev };
+      if (next) copy[itemId] = next;
+      else delete copy[itemId];
+      return copy;
+    });
+  }, []);
 
   const setMapMark = useCallback(async (regionId: string, status: MapMarkStatus | null) => {
     const next = await dbSetMapMark(regionId, status);
@@ -219,36 +195,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPendingMapItemId(null);
   }, []);
 
-  const openComposer = useCallback((opts: ComposerLaunchState = {}) => {
-    setComposerState(opts);
-  }, []);
-
-  const closeComposer = useCallback(() => {
-    setComposerState(null);
-  }, []);
-
-  const openLightbox = useCallback((photoIds: string[], index: number) => {
-    setLightbox({ photoIds, index });
-  }, []);
-
-  const closeLightbox = useCallback(() => {
-    setLightbox(null);
-  }, []);
-
   const value: AppContextValue = {
     listsById,
     itemsById,
     allItems,
     listsLoading,
     listsError,
-    posts,
+    weiboLinks,
+    weiboLinksByItemId,
     checkins,
     mapMarks,
-    postsByItemId,
     dataReady,
     refreshUserData,
-    savePost,
-    deletePost,
+    addWeiboLink,
+    deleteWeiboLink,
     toggleCheckin,
     setMapMark,
     activeTab,
@@ -259,12 +219,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pendingMapItemId,
     locateItemOnMap,
     clearPendingMapItem,
-    composerState,
-    openComposer,
-    closeComposer,
-    lightbox,
-    openLightbox,
-    closeLightbox,
     settingsOpen,
     setSettingsOpen,
     toastMessage,
