@@ -15,7 +15,10 @@ import {
   loadMapBundle,
   loadWorldAdmin1,
   MAP_H,
+  MAP_LEFT,
+  MAP_RIGHT,
   MAP_W,
+  WORLD_PERIOD,
   type MapBundle,
   type MapRegionFeature,
   type WorldAdmin1Store,
@@ -37,6 +40,7 @@ interface CameraState {
 }
 
 interface PlacedLabel {
+  key: string;
   id: string;
   text: string;
   x: number;
@@ -49,6 +53,26 @@ const UNVISITED_FILL = '#F8FAFC';
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
+}
+
+/**
+ * Normalize camera.x modulo the exact 360° Mercator world period (WORLD_PERIOD * k)
+ * so the map can pan infinitely east/west across the Pacific with zero seam or jump.
+ */
+function wrapCameraX(x: number, k: number, vw: number): number {
+  const periodPx = WORLD_PERIOD * k;
+  if (!Number.isFinite(periodPx) || periodPx <= 0) return x;
+  const offsetFromCenter = x + (MAP_W / 2) * k - vw / 2;
+  const wrapped =
+    ((((offsetFromCenter + periodPx / 2) % periodPx) + periodPx) % periodPx) -
+    periodPx / 2;
+  return wrapped + vw / 2 - (MAP_W / 2) * k;
+}
+
+function clampCameraY(y: number, k: number, vh: number): number {
+  const minY = vh * 0.15 - (MAP_H + 60) * k;
+  const maxY = vh * 0.85 + 60 * k;
+  return clamp(y, minY, maxY);
 }
 
 function getSoftParentTint(status?: MapMarkStatus): string {
@@ -90,6 +114,8 @@ export const MapTab: React.FC = () => {
   // Viewport measurement & camera transform
   const viewportRef = useRef<HTMLDivElement>(null);
   const [vpSize, setVpSize] = useState({ width: 390, height: 680 });
+  const vpSizeRef = useRef(vpSize);
+  vpSizeRef.current = vpSize;
   const [camera, setCamera] = useState<CameraState>({ x: 0, y: 0, k: 0.45 });
   const cameraRef = useRef<CameraState>(camera);
   cameraRef.current = camera;
@@ -113,23 +139,35 @@ export const MapTab: React.FC = () => {
     }
   }, []);
 
-  // Smooth rAF camera tween so vector SVG and crisp HTML text labels animate in 100% lockstep
+  // Smooth rAF camera tween with shortest-path east-west wrap across the Pacific
   const animateCameraTo = useCallback(
     (target: CameraState, durationMs = 280) => {
       cancelCameraAnimation();
       const start = { ...cameraRef.current };
+      const { width: vw, height: vh } = vpSizeRef.current;
+      const startCx = (vw / 2 - start.x) / start.k;
+      const startCy = (vh / 2 - start.y) / start.k;
+      const rawTargetCx = (vw / 2 - target.x) / target.k;
+      const targetCy = (vh / 2 - target.y) / target.k;
+
+      // Choose the shortest horizontal path around the globe (crossing ±180° Pacific seamlessly)
+      let deltaCx = rawTargetCx - startCx;
+      deltaCx =
+        ((((deltaCx + WORLD_PERIOD / 2) % WORLD_PERIOD) + WORLD_PERIOD) % WORLD_PERIOD) -
+        WORLD_PERIOD / 2;
+
       const t0 = performance.now();
 
       const step = (now: number) => {
         const p = Math.min(1, (now - t0) / durationMs);
         // Ease-out cubic
         const e = 1 - Math.pow(1 - p, 3);
-        const next: CameraState = {
-          x: start.x + (target.x - start.x) * e,
-          y: start.y + (target.y - start.y) * e,
-          k: start.k + (target.k - start.k) * e,
-        };
-        setCamera(next);
+        const nextK = start.k + (target.k - start.k) * e;
+        const nextCx = startCx + deltaCx * e;
+        const nextCy = startCy + (targetCy - startCy) * e;
+        const nextX = wrapCameraX(vw / 2 - nextCx * nextK, nextK, vw);
+        const nextY = clampCameraY(vh / 2 - nextCy * nextK, nextK, vh);
+        setCamera({ x: nextX, y: nextY, k: nextK });
         if (p < 1) {
           rafAnimRef.current = requestAnimationFrame(step);
         } else {
@@ -188,17 +226,17 @@ export const MapTab: React.FC = () => {
   }, []);
 
   const minScale = useMemo(
-    () => Math.max(0.24, Math.min(vpSize.width / MAP_W, vpSize.height / MAP_H) * 0.85),
+    () => Math.max(0.24, Math.min(vpSize.width / WORLD_PERIOD, vpSize.height / MAP_H) * 0.85),
     [vpSize]
   );
   // Support ultra-deep zoom (up to 600x) so Hong Kong 18 districts, Macau 8 parishes, Beijing Dongcheng/Xicheng are huge & crisp!
   const maxScale = useMemo(() => Math.max(520, (vpSize.width / MAP_W) * 760), [vpSize]);
 
   const computeWorldCamera = useCallback((vw: number, vh: number): CameraState => {
-    const fitW = (vw * 0.98) / MAP_W;
+    const fitW = (vw * 0.98) / WORLD_PERIOD;
     const fitH = ((vh - 110) * 0.94) / 560;
     const k = Math.max(fitW, Math.min(fitH, fitW * 1.15));
-    const x = (vw - MAP_W * k) / 2;
+    const x = wrapCameraX((vw - MAP_W * k) / 2, k, vw);
     const y = (vh - MAP_H * k) / 2 + 10;
     return { x, y, k };
   }, []);
@@ -226,8 +264,12 @@ export const MapTab: React.FC = () => {
       const targetK = clamp(Math.min(availW / bw, availH / bh) * 0.88, minScale, maxScale);
       const cx = (bounds[0][0] + bounds[1][0]) / 2;
       const cy = (bounds[0][1] + bounds[1][1]) / 2;
-      const targetX = vw / 2 - cx * targetK;
-      const targetY = topInset + (vh - topInset - bottomInset) / 2 - cy * targetK;
+      const targetX = wrapCameraX(vw / 2 - cx * targetK, targetK, vw);
+      const targetY = clampCameraY(
+        topInset + (vh - topInset - bottomInset) / 2 - cy * targetK,
+        targetK,
+        vh
+      );
 
       animateCameraTo({ x: targetX, y: targetY, k: targetK });
     },
@@ -374,8 +416,8 @@ export const MapTab: React.FC = () => {
       const sx = vpSize.width / 2;
       const sy = (vpSize.height - (selectedRegionId ? 190 : 0)) / 2;
       const nextK = clamp(cur.k * factor, minScale, maxScale);
-      const nextX = sx - ((sx - cur.x) / cur.k) * nextK;
-      const nextY = sy - ((sy - cur.y) / cur.k) * nextK;
+      const nextX = wrapCameraX(sx - ((sx - cur.x) / cur.k) * nextK, nextK, vpSize.width);
+      const nextY = clampCameraY(sy - ((sy - cur.y) / cur.k) * nextK, nextK, vpSize.height);
       animateCameraTo({ x: nextX, y: nextY, k: nextK }, 200);
     },
     [vpSize, selectedRegionId, minScale, maxScale, animateCameraTo]
@@ -431,8 +473,8 @@ export const MapTab: React.FC = () => {
       g.moved = Math.max(g.moved, Math.hypot(dx, dy));
       if (g.moved > 3) {
         setCamera({
-          x: g.startCam.x + dx,
-          y: g.startCam.y + dy,
+          x: wrapCameraX(g.startCam.x + dx, g.startCam.k, rect.width),
+          y: clampCameraY(g.startCam.y + dy, g.startCam.k, rect.height),
           k: g.startCam.k,
         });
       }
@@ -444,8 +486,8 @@ export const MapTab: React.FC = () => {
       const nextK = clamp(g.startCam.k * scaleFactor, minScale, maxScale);
       const mapX = (g.startCenter.x - g.startCam.x) / g.startCam.k;
       const mapY = (g.startCenter.y - g.startCam.y) / g.startCam.k;
-      const nextX = cx - mapX * nextK;
-      const nextY = cy - mapY * nextK;
+      const nextX = wrapCameraX(cx - mapX * nextK, nextK, rect.width);
+      const nextY = clampCameraY(cy - mapY * nextK, nextK, rect.height);
       setCamera({ x: nextX, y: nextY, k: nextK });
     }
   };
@@ -483,8 +525,8 @@ export const MapTab: React.FC = () => {
       const cur = cameraRef.current;
       const factor = e.deltaY < 0 ? 1.22 : 1 / 1.22;
       const nextK = clamp(cur.k * factor, minScale, maxScale);
-      const nextX = sx - ((sx - cur.x) / cur.k) * nextK;
-      const nextY = sy - ((sy - cur.y) / cur.k) * nextK;
+      const nextX = wrapCameraX(sx - ((sx - cur.x) / cur.k) * nextK, nextK, rect.width);
+      const nextY = clampCameraY(sy - ((sy - cur.y) / cur.k) * nextK, nextK, rect.height);
       setCamera({ x: nextX, y: nextY, k: nextK });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
@@ -652,7 +694,20 @@ export const MapTab: React.FC = () => {
     return result;
   }, [selectedRegion, bundle, admin1Store, itemsByLeafRegionId]);
 
-  // Smart, viewport-culled, collision-free small text labels directly on the map
+  // Compute which horizontal 360° world copies intersect the current viewport
+  const visibleCopies = useMemo(() => {
+    const leftMapX = -camera.x / camera.k - 6;
+    const rightMapX = (vpSize.width - camera.x) / camera.k + 6;
+    const minCopy = Math.max(-2, Math.floor((leftMapX - MAP_RIGHT) / WORLD_PERIOD) + 1);
+    const maxCopy = Math.min(2, Math.ceil((rightMapX - MAP_LEFT) / WORLD_PERIOD) - 1);
+    const copies: number[] = [];
+    for (let c = minCopy; c <= maxCopy; c++) {
+      copies.push(c);
+    }
+    return copies.length > 0 ? copies : [0];
+  }, [camera.x, camera.k, vpSize.width]);
+
+  // Smart, viewport-culled, collision-free small text labels directly on the map (across all wrapped copies)
   const visibleLabels = useMemo((): PlacedLabel[] => {
     if (!showLabels || !bundle) return [];
 
@@ -666,9 +721,8 @@ export const MapTab: React.FC = () => {
     const boxes: Array<[number, number, number, number]> = [];
 
     const tryPlace = (feat: MapRegionFeature, minScreenW: number, force = false) => {
-      const sx = feat.xy[0] * k + tx;
       const sy = feat.xy[1] * k + ty;
-      if (sx < -20 || sx > vw + 20 || sy < topClip || sy > bottomClip) return;
+      if (sy < topClip || sy > bottomClip) return;
 
       const sw = (feat.bounds[1][0] - feat.bounds[0][0]) * k;
       const sh = (feat.bounds[1][1] - feat.bounds[0][1]) * k;
@@ -677,28 +731,38 @@ export const MapTab: React.FC = () => {
       const text = feat.shortLabel;
       const estW = Math.max(22, text.length * 10 + 6);
       const estH = 14;
-      const x0 = sx - estW / 2;
-      const y0 = sy - estH / 2;
-      const x1 = sx + estW / 2;
-      const y1 = sy + estH / 2;
 
-      if (!force) {
-        for (const [bx0, by0, bx1, by1] of boxes) {
-          if (x0 < bx1 + 2 && x1 > bx0 - 2 && y0 < by1 + 1 && y1 > by0 - 1) {
-            return;
+      for (const copy of visibleCopies) {
+        const sx = (feat.xy[0] + copy * WORLD_PERIOD) * k + tx;
+        if (sx < -20 || sx > vw + 20) continue;
+
+        const x0 = sx - estW / 2;
+        const y0 = sy - estH / 2;
+        const x1 = sx + estW / 2;
+        const y1 = sy + estH / 2;
+
+        if (!force) {
+          let overlaps = false;
+          for (const [bx0, by0, bx1, by1] of boxes) {
+            if (x0 < bx1 + 2 && x1 > bx0 - 2 && y0 < by1 + 1 && y1 > by0 - 1) {
+              overlaps = true;
+              break;
+            }
           }
+          if (overlaps) continue;
         }
-      }
 
-      boxes.push([x0, y0, x1, y1]);
-      placed.push({
-        id: feat.id,
-        text,
-        x: sx,
-        y: sy,
-        isSelected: feat.id === selectedRegionId,
-        level: feat.props.level,
-      });
+        boxes.push([x0, y0, x1, y1]);
+        placed.push({
+          key: `${feat.id}@${copy}`,
+          id: feat.id,
+          text,
+          x: sx,
+          y: sy,
+          isSelected: feat.id === selectedRegionId,
+          level: feat.props.level,
+        });
+      }
     };
 
     // Priority 0: Currently selected region ALWAYS shows its label unless it is an expanded parent showing child labels
@@ -753,6 +817,7 @@ export const MapTab: React.FC = () => {
     bundle,
     camera,
     vpSize,
+    visibleCopies,
     selectedRegion,
     selectedRegionId,
     visibleCities,
@@ -955,171 +1020,192 @@ export const MapTab: React.FC = () => {
                 transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.k})`,
               }}
             >
-              {/* Layer 1: World Countries */}
-              <g className="map-layer-world">
-                {bundle.countries.map((c) => {
-                  // Hide Natural Earth China when official 34 Chinese provinces layer is active
-                  if (c.id === 'world:156' && showChinaProvinces) return null;
-                  // Hide base country polygon when its own Admin-1 layer is expanded on top
-                  if (c.props.code && c.props.code === expandedCountryCode && expandedForeignFeatures.length > 0) {
-                    return null;
-                  }
-                  const isSelected = selectedRegionId === c.id;
-                  const fill = fillById[c.id] || UNVISITED_FILL;
-                  return (
-                    <path
-                      key={c.id}
-                      d={c.pathD}
-                      fill={fill}
-                      stroke={isSelected ? '#0F172A' : '#8BA4BC'}
-                      strokeWidth={isSelected ? 1.8 : 0.65}
-                      vectorEffect="non-scaling-stroke"
-                      className="map-region-path"
-                      onClick={(e) => handleRegionTap(c, e)}
-                    />
-                  );
-                })}
-              </g>
+              {visibleCopies.map((copy) => {
+                const offsetX = copy * WORLD_PERIOD;
+                const leftMapX = -camera.x / camera.k - 10;
+                const rightMapX = (vpSize.width - camera.x) / camera.k + 10;
+                const chinaVisibleInCopy =
+                  bundle.chinaBounds[1][0] + offsetX >= leftMapX &&
+                  bundle.chinaBounds[0][0] + offsetX <= rightMapX;
 
-              {/* Layer 1B: Passive marked foreign provinces (stay visibly colored when zoomed out) */}
-              {passiveMarkedForeignFeatures.length > 0 && (
-                <g className="map-layer-foreign-marked">
-                  {passiveMarkedForeignFeatures.map((f) => (
-                    <path
-                      key={`marked-${f.id}`}
-                      d={f.pathD}
-                      fill={fillById[f.id] || UNVISITED_FILL}
-                      stroke="rgba(15, 23, 42, 0.35)"
-                      strokeWidth={0.55}
-                      vectorEffect="non-scaling-stroke"
-                      className="map-region-path"
-                      onClick={(e) => handleRegionTap(f, e)}
-                    />
-                  ))}
-                </g>
-              )}
-
-              {/* Layer 1C: Expanded Foreign Country's Provinces / States / Prefectures */}
-              {expandedForeignFeatures.length > 0 && (
-                <g className="map-layer-foreign-admin1">
-                  {expandedForeignFeatures.map((f) => {
-                    const isSelected = selectedRegionId === f.id;
-                    const ownFill = fillById[f.id];
-                    const parentExplicit = f.props.parentId
-                      ? mapMarks[f.props.parentId]?.status
-                      : undefined;
-                    const fill = ownFill || getSoftParentTint(parentExplicit);
-                    return (
-                      <path
-                        key={f.id}
-                        d={f.pathD}
-                        fill={fill}
-                        stroke={isSelected ? '#0F172A' : '#64748B'}
-                        strokeWidth={isSelected ? 2 : 0.65}
-                        vectorEffect="non-scaling-stroke"
-                        className="map-region-path"
-                        onClick={(e) => handleRegionTap(f, e)}
-                      />
-                    );
-                  })}
-                </g>
-              )}
-
-              {/* Layer 2: China 34 Provinces (overlaid directly on World Map) */}
-              {showChinaProvinces && (
-                <g className="map-layer-china-provinces">
-                  {bundle.provinces.map((p) => {
-                    // When a province's cities/districts are rendered in Layer 3, skip its Layer 2 base polygon
-                    // so derived province colors can never bleed around district/city edges at high zoom.
-                    const hasCities = (bundle.citiesByProvinceId[p.id]?.length || 0) > 0;
-                    if (hasCities && (expandedProvinceId === p.id || showAllChinaCities)) {
-                      return null;
-                    }
-                    const isSelected = selectedRegionId === p.id;
-                    const isChinaSelected = selectedRegionId === 'world:156';
-                    const fill = fillById[p.id] || UNVISITED_FILL;
-                    return (
-                      <path
-                        key={p.id}
-                        d={p.pathD}
-                        fill={fill}
-                        stroke={
-                          isSelected
-                            ? '#0F172A'
-                            : isChinaSelected
-                              ? '#334155'
-                              : '#7C93AA'
+                return (
+                  <g
+                    key={`world-copy-${copy}`}
+                    className="map-world-copy"
+                    transform={copy === 0 ? undefined : `translate(${offsetX}, 0)`}
+                  >
+                    {/* Layer 1: World Countries */}
+                    <g className="map-layer-world">
+                      {bundle.countries.map((c) => {
+                        // Hide Natural Earth China when official 34 Chinese provinces layer is active
+                        if (c.id === 'world:156' && showChinaProvinces) return null;
+                        // Hide base country polygon when its own Admin-1 layer is expanded on top
+                        if (
+                          c.props.code &&
+                          c.props.code === expandedCountryCode &&
+                          expandedForeignFeatures.length > 0
+                        ) {
+                          return null;
                         }
-                        strokeWidth={isSelected ? 2 : isChinaSelected ? 0.95 : 0.7}
-                        vectorEffect="non-scaling-stroke"
-                        className="map-region-path"
-                        onClick={(e) => handleRegionTap(p, e)}
-                      />
-                    );
-                  })}
-                </g>
-              )}
+                        const isSelected = selectedRegionId === c.id;
+                        const fill = fillById[c.id] || UNVISITED_FILL;
+                        return (
+                          <path
+                            key={c.id}
+                            d={c.pathD}
+                            fill={fill}
+                            stroke={isSelected ? '#0F172A' : '#8BA4BC'}
+                            strokeWidth={isSelected ? 1.8 : 0.65}
+                            vectorEffect="non-scaling-stroke"
+                            className="map-region-path"
+                            onClick={(e) => handleRegionTap(c, e)}
+                          />
+                        );
+                      })}
+                    </g>
 
-              {/* Layer 3: China Prefecture-Level Cities & Municipality/SAR Districts */}
-              {visibleCities.length > 0 && (
-                <g className="map-layer-china-cities">
-                  {visibleCities.map((city) => {
-                    const isSelected = selectedRegionId === city.id;
-                    const ownFill = fillById[city.id];
-                    const parentExplicit = city.props.parentId
-                      ? mapMarks[city.props.parentId]?.status
-                      : undefined;
-                    const fill = ownFill || getSoftParentTint(parentExplicit);
-                    return (
-                      <path
-                        key={city.id}
-                        d={city.pathD}
-                        fill={fill}
-                        stroke={isSelected ? '#0F172A' : '#64748B'}
-                        strokeWidth={isSelected ? 2 : 0.65}
-                        vectorEffect="non-scaling-stroke"
-                        className="map-region-path"
-                        onClick={(e) => handleRegionTap(city, e)}
-                      />
-                    );
-                  })}
-                </g>
-              )}
+                    {/* Layer 1B: Passive marked foreign provinces (stay visibly colored when zoomed out) */}
+                    {passiveMarkedForeignFeatures.length > 0 && (
+                      <g className="map-layer-foreign-marked">
+                        {passiveMarkedForeignFeatures.map((f) => (
+                          <path
+                            key={`marked-${f.id}`}
+                            d={f.pathD}
+                            fill={fillById[f.id] || UNVISITED_FILL}
+                            stroke="rgba(15, 23, 42, 0.35)"
+                            strokeWidth={0.55}
+                            vectorEffect="non-scaling-stroke"
+                            className="map-region-path"
+                            onClick={(e) => handleRegionTap(f, e)}
+                          />
+                        ))}
+                      </g>
+                    )}
 
-              {/* Crisp Province Outline Overlay when viewing all China cities */}
-              {showAllChinaCities && showChinaProvinces && (
-                <g className="map-layer-province-outlines" pointerEvents="none">
-                  {bundle.provinces.map((p) => (
-                    <path
-                      key={`outline-${p.id}`}
-                      d={p.pathD}
-                      fill="none"
-                      stroke="rgba(15, 23, 42, 0.42)"
-                      strokeWidth={1.1}
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  ))}
-                </g>
-              )}
+                    {/* Layer 1C: Expanded Foreign Country's Provinces / States / Prefectures */}
+                    {expandedForeignFeatures.length > 0 && (
+                      <g className="map-layer-foreign-admin1">
+                        {expandedForeignFeatures.map((f) => {
+                          const isSelected = selectedRegionId === f.id;
+                          const ownFill = fillById[f.id];
+                          const parentExplicit = f.props.parentId
+                            ? mapMarks[f.props.parentId]?.status
+                            : undefined;
+                          const fill = ownFill || getSoftParentTint(parentExplicit);
+                          return (
+                            <path
+                              key={f.id}
+                              d={f.pathD}
+                              fill={fill}
+                              stroke={isSelected ? '#0F172A' : '#64748B'}
+                              strokeWidth={isSelected ? 2 : 0.65}
+                              vectorEffect="non-scaling-stroke"
+                              className="map-region-path"
+                              onClick={(e) => handleRegionTap(f, e)}
+                            />
+                          );
+                        })}
+                      </g>
+                    )}
 
-              {/* Highlight ring for currently selected region rendered on top */}
-              {selectedRegion &&
-                !(selectedRegion.id === 'world:156' && showChinaProvinces) &&
-                !(
-                  selectedRegion.props.level === 'country' &&
-                  selectedRegion.props.code &&
-                  selectedRegion.props.code === expandedCountryCode &&
-                  expandedForeignFeatures.length > 0
-                ) && (
-                  <path
-                    d={selectedRegion.pathD}
-                    fill="none"
-                    stroke="#0F172A"
-                    strokeWidth={2.2}
-                    vectorEffect="non-scaling-stroke"
-                    pointerEvents="none"
-                  />
-                )}
+                    {/* Layer 2: China 34 Provinces (overlaid directly on World Map) */}
+                    {showChinaProvinces && chinaVisibleInCopy && (
+                      <g className="map-layer-china-provinces">
+                        {bundle.provinces.map((p) => {
+                          // When a province's cities/districts are rendered in Layer 3, skip its Layer 2 base polygon
+                          // so derived province colors can never bleed around district/city edges at high zoom.
+                          const hasCities = (bundle.citiesByProvinceId[p.id]?.length || 0) > 0;
+                          if (hasCities && (expandedProvinceId === p.id || showAllChinaCities)) {
+                            return null;
+                          }
+                          const isSelected = selectedRegionId === p.id;
+                          const isChinaSelected = selectedRegionId === 'world:156';
+                          const fill = fillById[p.id] || UNVISITED_FILL;
+                          return (
+                            <path
+                              key={p.id}
+                              d={p.pathD}
+                              fill={fill}
+                              stroke={
+                                isSelected
+                                  ? '#0F172A'
+                                  : isChinaSelected
+                                    ? '#334155'
+                                    : '#7C93AA'
+                              }
+                              strokeWidth={isSelected ? 2 : isChinaSelected ? 0.95 : 0.7}
+                              vectorEffect="non-scaling-stroke"
+                              className="map-region-path"
+                              onClick={(e) => handleRegionTap(p, e)}
+                            />
+                          );
+                        })}
+                      </g>
+                    )}
+
+                    {/* Layer 3: China Prefecture-Level Cities & Municipality/SAR Districts */}
+                    {visibleCities.length > 0 && chinaVisibleInCopy && (
+                      <g className="map-layer-china-cities">
+                        {visibleCities.map((city) => {
+                          const isSelected = selectedRegionId === city.id;
+                          const ownFill = fillById[city.id];
+                          const parentExplicit = city.props.parentId
+                            ? mapMarks[city.props.parentId]?.status
+                            : undefined;
+                          const fill = ownFill || getSoftParentTint(parentExplicit);
+                          return (
+                            <path
+                              key={city.id}
+                              d={city.pathD}
+                              fill={fill}
+                              stroke={isSelected ? '#0F172A' : '#64748B'}
+                              strokeWidth={isSelected ? 2 : 0.65}
+                              vectorEffect="non-scaling-stroke"
+                              className="map-region-path"
+                              onClick={(e) => handleRegionTap(city, e)}
+                            />
+                          );
+                        })}
+                      </g>
+                    )}
+
+                    {/* Crisp Province Outline Overlay when viewing all China cities */}
+                    {showAllChinaCities && showChinaProvinces && chinaVisibleInCopy && (
+                      <g className="map-layer-province-outlines" pointerEvents="none">
+                        {bundle.provinces.map((p) => (
+                          <path
+                            key={`outline-${p.id}`}
+                            d={p.pathD}
+                            fill="none"
+                            stroke="rgba(15, 23, 42, 0.42)"
+                            strokeWidth={1.1}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
+                      </g>
+                    )}
+
+                    {/* Highlight ring for currently selected region rendered on top */}
+                    {selectedRegion &&
+                      !(selectedRegion.id === 'world:156' && showChinaProvinces) &&
+                      !(
+                        selectedRegion.props.level === 'country' &&
+                        selectedRegion.props.code &&
+                        selectedRegion.props.code === expandedCountryCode &&
+                        expandedForeignFeatures.length > 0
+                      ) && (
+                        <path
+                          d={selectedRegion.pathD}
+                          fill="none"
+                          stroke="#0F172A"
+                          strokeWidth={2.2}
+                          vectorEffect="non-scaling-stroke"
+                          pointerEvents="none"
+                        />
+                      )}
+                  </g>
+                );
+              })}
             </g>
           </svg>
         )}
@@ -1129,7 +1215,7 @@ export const MapTab: React.FC = () => {
           <div className="map-labels-layer" aria-hidden="true">
             {visibleLabels.map((lbl) => (
               <span
-                key={lbl.id}
+                key={lbl.key}
                 className={`map-region-label level-${lbl.level} ${lbl.isSelected ? 'selected' : ''}`}
                 style={{
                   transform: `translate3d(${lbl.x}px, ${lbl.y}px, 0) translate(-50%, -50%)`,

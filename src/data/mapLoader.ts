@@ -71,10 +71,15 @@ export interface MapBundle {
 
 export const MAP_W = 1000;
 export const MAP_H = 660;
+export const MAP_SCALE = 154;
+/** Exact 360° horizontal wrap period in projected SVG coordinates for geoMercator().scale(MAP_SCALE) */
+export const WORLD_PERIOD = 2 * Math.PI * MAP_SCALE;
+export const MAP_LEFT = MAP_W / 2 - WORLD_PERIOD / 2;
+export const MAP_RIGHT = MAP_W / 2 + WORLD_PERIOD / 2;
 
 // Clean Web Mercator projection inside 1000x660
 const projection = geoMercator()
-  .scale(154)
+  .scale(MAP_SCALE)
   .translate([MAP_W / 2, MAP_H * 0.6]);
 
 const pathGenerator = geoPath(projection);
@@ -156,10 +161,65 @@ function buildRegionFeature(f: Feature<Geometry, MapRegionProps>): MapRegionFeat
 
   const rawBounds = pathGenerator.bounds(f);
   const [[x0, y0], [x1, y1]] = rawBounds;
-  const safeBounds: [[number, number], [number, number]] = [
+  let safeBounds: [[number, number], [number, number]] = [
     [Number.isFinite(x0) ? x0 : 0, Number.isFinite(y0) ? y0 : 0],
     [Number.isFinite(x1) ? x1 : MAP_W, Number.isFinite(y1) ? y1 : MAP_H],
   ];
+
+  // For countries/regions spanning the ±180° antimeridian (e.g. Russia, USA, Fiji, Kiribati),
+  // unwrap their MultiPolygon parts modulo WORLD_PERIOD so flyToBounds zooms tightly instead of zooming out to the whole planet.
+  if (
+    safeBounds[1][0] - safeBounds[0][0] > WORLD_PERIOD * 0.8 &&
+    f.geometry.type === 'MultiPolygon' &&
+    f.geometry.coordinates.length > 1
+  ) {
+    const partBounds: Array<{ minX: number; maxX: number; area: number }> = [];
+    for (const poly of f.geometry.coordinates) {
+      const subFeat: Feature<Geometry> = {
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'Polygon', coordinates: poly },
+      };
+      const sb = pathGenerator.bounds(subFeat);
+      if (Number.isFinite(sb[0][0]) && Number.isFinite(sb[1][0])) {
+        const w = sb[1][0] - sb[0][0];
+        const h = sb[1][1] - sb[0][1];
+        partBounds.push({ minX: sb[0][0], maxX: sb[1][0], area: Math.max(0.01, w * h) });
+      }
+    }
+    if (partBounds.length > 1) {
+      // Weight east-of-prime-meridian vs west-of-prime-meridian to pick anchor hemisphere
+      let eastWeight = 0;
+      let westWeight = 0;
+      for (const pb of partBounds) {
+        const mid = (pb.minX + pb.maxX) / 2;
+        if (mid >= MAP_W / 2) eastWeight += pb.area;
+        else westWeight += pb.area;
+      }
+      let uMinX = Infinity;
+      let uMaxX = -Infinity;
+      for (const pb of partBounds) {
+        let lo = pb.minX;
+        let hi = pb.maxX;
+        const mid = (lo + hi) / 2;
+        if (eastWeight >= westWeight && mid < MAP_LEFT + WORLD_PERIOD * 0.25) {
+          lo += WORLD_PERIOD;
+          hi += WORLD_PERIOD;
+        } else if (westWeight > eastWeight && mid > MAP_RIGHT - WORLD_PERIOD * 0.25) {
+          lo -= WORLD_PERIOD;
+          hi -= WORLD_PERIOD;
+        }
+        if (lo < uMinX) uMinX = lo;
+        if (hi > uMaxX) uMaxX = hi;
+      }
+      if (Number.isFinite(uMinX) && uMaxX - uMinX < safeBounds[1][0] - safeBounds[0][0]) {
+        safeBounds = [
+          [uMinX, safeBounds[0][1]],
+          [uMaxX, safeBounds[1][1]],
+        ];
+      }
+    }
+  }
 
   // Prefer projected centroid from metadata when inside bounds, else pathGenerator.centroid / bbox center
   let xy: [number, number] = [
