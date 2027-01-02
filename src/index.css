@@ -1874,15 +1874,6 @@ img {
   height: 100%;
 }
 
-.map-camera-group {
-  transform-origin: 0 0;
-  will-change: transform;
-}
-
-.map-camera-group.animating {
-  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
 .map-region-path {
   cursor: pointer;
   transition: fill 0.18s ease;

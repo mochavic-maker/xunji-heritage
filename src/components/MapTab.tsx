@@ -152,8 +152,9 @@ export const MapTab: React.FC = () => {
   const rafAnimRef = useRef<number | null>(null);
   const hasInitializedCamera = useRef(false);
 
-  // Multi-touch / pointer gesture tracking
-  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  // Multi-touch / pointer gesture tracking (timestamped to auto-prune stale iOS pointers)
+  const pointersRef = useRef<Map<number, { x: number; y: number; ts: number }>>(new Map());
+  const lastDragSuppressUntilRef = useRef<number>(0);
   const gestureRef = useRef<{
     startCam: CameraState;
     startCenter: { x: number; y: number };
@@ -278,7 +279,11 @@ export const MapTab: React.FC = () => {
   }, [vpSize, computeWorldCamera]);
 
   const flyToBounds = useCallback(
-    (bounds: [[number, number], [number, number]], hasBottomSheet = true) => {
+    (
+      bounds: [[number, number], [number, number]],
+      hasBottomSheet = true,
+      maxTargetK?: number
+    ) => {
       const vw = vpSize.width;
       const vh = vpSize.height;
       const topInset = 88;
@@ -291,7 +296,8 @@ export const MapTab: React.FC = () => {
       // Tiny floor (0.035) lets even tiny Macau parishes (bw ~0.03) and Hong Kong districts zoom cleanly to fill the viewport
       const bw = Math.max(bounds[1][0] - bounds[0][0], 0.035);
       const bh = Math.max(bounds[1][1] - bounds[0][1], 0.035);
-      const targetK = clamp(Math.min(availW / bw, availH / bh) * 0.88, minScale, maxScale);
+      const upperK = maxTargetK ? Math.min(maxScale, maxTargetK) : maxScale;
+      const targetK = clamp(Math.min(availW / bw, availH / bh) * 0.88, minScale, upperK);
       const cx = (bounds[0][0] + bounds[1][0]) / 2;
       const cy = (bounds[0][1] + bounds[1][1]) / 2;
       const targetX = wrapCameraX(vw / 2 - cx * targetK, targetK, vw);
@@ -453,14 +459,63 @@ export const MapTab: React.FC = () => {
     [vpSize, selectedRegionId, minScale, maxScale, animateCameraTo]
   );
 
+  const releasePointerId = useCallback((pointerId: number) => {
+    if (!pointersRef.current.has(pointerId)) return;
+    pointersRef.current.delete(pointerId);
+    const pts = Array.from(pointersRef.current.values());
+    if (pts.length === 1) {
+      gestureRef.current = {
+        startCam: cameraRef.current,
+        startCenter: pts[0],
+        startDist: 0,
+        moved: 99,
+        wasPinch: false,
+      };
+    } else if (pts.length === 0) {
+      if (gestureRef.current && gestureRef.current.moved > 7) {
+        lastDragSuppressUntilRef.current = performance.now() + 120;
+      }
+      gestureRef.current = null;
+    }
+  }, []);
+
+  // Global window cleanup so iOS Safari can NEVER leak a pointerId if a child unmounts or finger leaves viewport
+  useEffect(() => {
+    const onWinPointerEnd = (e: PointerEvent) => releasePointerId(e.pointerId);
+    const onResetAll = () => {
+      pointersRef.current.clear();
+      gestureRef.current = null;
+    };
+    window.addEventListener('pointerup', onWinPointerEnd, { passive: true });
+    window.addEventListener('pointercancel', onWinPointerEnd, { passive: true });
+    window.addEventListener('blur', onResetAll);
+    document.addEventListener('visibilitychange', onResetAll);
+    return () => {
+      window.removeEventListener('pointerup', onWinPointerEnd);
+      window.removeEventListener('pointercancel', onWinPointerEnd);
+      window.removeEventListener('blur', onResetAll);
+      document.removeEventListener('visibilitychange', onResetAll);
+    };
+  }, [releasePointerId]);
+
   // Pointer & pinch-zoom handlers
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const rect = viewportRef.current?.getBoundingClientRect();
     if (!rect) return;
 
+    const now = performance.now();
+    // Auto-prune any stale pointers (e.g. interrupted system gesture)
+    if (e.pointerType === 'mouse') {
+      pointersRef.current.clear();
+    } else {
+      for (const [id, entry] of pointersRef.current) {
+        if (now - entry.ts > 2000) pointersRef.current.delete(id);
+      }
+    }
+
     cancelCameraAnimation();
-    const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top, ts: now };
     pointersRef.current.set(e.pointerId, pt);
 
     const pts = Array.from(pointersRef.current.values());
@@ -491,7 +546,7 @@ export const MapTab: React.FC = () => {
     const rect = viewportRef.current?.getBoundingClientRect();
     if (!rect) return;
 
-    const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top, ts: performance.now() };
     pointersRef.current.set(e.pointerId, pt);
 
     const pts = Array.from(pointersRef.current.values());
@@ -523,23 +578,7 @@ export const MapTab: React.FC = () => {
   };
 
   const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-    pointersRef.current.delete(e.pointerId);
-    const pts = Array.from(pointersRef.current.values());
-    if (pts.length === 1) {
-      gestureRef.current = {
-        startCam: cameraRef.current,
-        startCenter: pts[0],
-        startDist: 0,
-        moved: 99,
-        wasPinch: false,
-      };
-    } else if (pts.length === 0) {
-      setTimeout(() => {
-        if (pointersRef.current.size === 0) {
-          gestureRef.current = null;
-        }
-      }, 30);
-    }
+    releasePointerId(e.pointerId);
   };
 
   // Mouse wheel zoom
@@ -566,7 +605,7 @@ export const MapTab: React.FC = () => {
   const handleRegionTap = useCallback(
     (region: MapRegionFeature, e: React.MouseEvent) => {
       e.stopPropagation();
-      if (gestureRef.current && gestureRef.current.moved > 7) return;
+      if (performance.now() < lastDragSuppressUntilRef.current) return;
 
       // Smart auto-zoom when tapping a province or foreign country whose screen size is currently small
       const curK = cameraRef.current.k;
@@ -959,7 +998,7 @@ export const MapTab: React.FC = () => {
   const handlePoiClusterTap = useCallback(
     (cluster: RenderedPoiCluster, e: React.MouseEvent) => {
       e.stopPropagation();
-      if (gestureRef.current && gestureRef.current.moved > 7) return;
+      if (performance.now() < lastDragSuppressUntilRef.current) return;
       setFocusedItemPin(null);
 
       const curK = cameraRef.current.k;
@@ -969,26 +1008,33 @@ export const MapTab: React.FC = () => {
           cluster.bounds[1][1] - cluster.bounds[0][1]
         ) * curK;
 
-      if (cluster.isSingleSpot || spreadPx < 10 || curK >= maxScale * 0.45) {
+      if (
+        cluster.isSingleSpot ||
+        cluster.totalCount <= 5 ||
+        spreadPx < 24 ||
+        curK >= 80
+      ) {
         setActivePoiCluster(cluster);
         return;
       }
 
-      // Zoom into spatial cluster to expand individual sites/museums
+      // Zoom into larger spatial cluster smoothly without over-zooming into blank space
       const pad = Math.max(
-        (cluster.bounds[1][0] - cluster.bounds[0][0]) * 0.2,
-        (cluster.bounds[1][1] - cluster.bounds[0][1]) * 0.2,
+        (cluster.bounds[1][0] - cluster.bounds[0][0]) * 0.25,
+        (cluster.bounds[1][1] - cluster.bounds[0][1]) * 0.25,
         0.18 / Math.max(1, curK / 4)
       );
+      const maxZoomCap = Math.min(Math.max(curK * 2.8, 30), 160);
       flyToBounds(
         [
           [cluster.bounds[0][0] - pad, cluster.bounds[0][1] - pad],
           [cluster.bounds[1][0] + pad, cluster.bounds[1][1] + pad],
         ],
-        false
+        Boolean(selectedRegionId),
+        maxZoomCap
       );
     },
-    [maxScale, flyToBounds]
+    [selectedRegionId, flyToBounds]
   );
 
   const handleRequestGps = useCallback(() => {
@@ -1292,7 +1338,7 @@ export const MapTab: React.FC = () => {
         onPointerUp={handlePointerUpOrCancel}
         onPointerCancel={handlePointerUpOrCancel}
         onClick={() => {
-          if (gestureRef.current && gestureRef.current.moved > 7) return;
+          if (performance.now() < lastDragSuppressUntilRef.current) return;
           setSelectedRegionId(null);
         }}
       >
@@ -1313,15 +1359,12 @@ export const MapTab: React.FC = () => {
             className="map-svg"
             width={vpSize.width}
             height={vpSize.height}
+            viewBox={`${-camera.x / camera.k} ${-camera.y / camera.k} ${vpSize.width / camera.k} ${vpSize.height / camera.k}`}
+            preserveAspectRatio="none"
             role="img"
             aria-label="世界与中国省市县政治区划打卡地图"
           >
-            <g
-              className="map-camera-group"
-              style={{
-                transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.k})`,
-              }}
-            >
+            <g className="map-camera-group">
               {visibleCopies.map((copy) => {
                 const offsetX = copy * WORLD_PERIOD;
                 const leftMapX = -camera.x / camera.k - 10;
@@ -1568,6 +1611,7 @@ export const MapTab: React.FC = () => {
                       ? c.label
                       : `${c.label}，共 ${c.totalCount} 项名录`
                   }
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => handlePoiClusterTap(c, e)}
                 >
                   {isSingleItem ? (
