@@ -578,13 +578,191 @@ function buildWorld(admin1Counts) {
   console.log(`world.topo.json: ${filteredGeoms.length} countries/territories, ${(fs.statSync(outPath).size / 1024).toFixed(1)} KB`);
 }
 
+// Exact standard WGS-84 -> GCJ-02 conversion so WGS-84 HK Lands Dept & Macau DSCC land coastlines
+// align to the meter with DataV China (Shenzhen & Zhuhai GCJ-02 borders).
+function wgs84ToGcj02Point(lon, lat) {
+  const a = 6378245.0;
+  const ee = 0.00669342162296594323;
+  const x = lon - 105.0;
+  const y = lat - 35.0;
+  let dLat =
+    -100.0 +
+    2.0 * x +
+    3.0 * y +
+    0.2 * y * y +
+    0.1 * x * y +
+    0.2 * Math.sqrt(Math.abs(x)) +
+    ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0 +
+    ((20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin((y / 3.0) * Math.PI)) * 2.0) / 3.0 +
+    ((160.0 * Math.sin((y / 12.0) * Math.PI) + 320 * Math.sin((y * Math.PI) / 30.0)) * 2.0) / 3.0;
+  let dLon =
+    300.0 +
+    x +
+    2.0 * y +
+    0.1 * x * x +
+    0.1 * x * y +
+    0.1 * Math.sqrt(Math.abs(x)) +
+    ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0 +
+    ((20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin((x / 3.0) * Math.PI)) * 2.0) / 3.0 +
+    ((150.0 * Math.sin((x / 12.0) * Math.PI) + 300.0 * Math.sin((x / 30.0) * Math.PI)) * 2.0) / 3.0;
+  const radLat = (lat / 180.0) * Math.PI;
+  let magic = Math.sin(radLat);
+  magic = 1 - ee * magic * magic;
+  const sqrtMagic = Math.sqrt(magic);
+  dLat = (dLat * 180.0) / (((a * (1 - ee)) / (magic * sqrtMagic)) * Math.PI);
+  dLon = (dLon * 180.0) / ((a / sqrtMagic) * Math.cos(radLat) * Math.PI);
+  return [lon + dLon, lat + dLat];
+}
+
+function transformGeomWgsToGcj(geom) {
+  const walk = (coords) => {
+    if (typeof coords[0] === 'number') {
+      return wgs84ToGcj02Point(coords[0], coords[1]);
+    }
+    return coords.map(walk);
+  };
+  return { ...geom, coordinates: walk(geom.coordinates) };
+}
+
+/** Pick centroid of the largest exterior polygon ring so island districts place labels on land, not water */
+function largestPolyCentroid(geom) {
+  let polys = [];
+  if (geom.type === 'Polygon') polys = [geom.coordinates];
+  else if (geom.type === 'MultiPolygon') polys = geom.coordinates;
+  let bestPoly = null;
+  let bestArea = -1;
+  for (const poly of polys) {
+    const a = geoArea({ type: 'Polygon', coordinates: poly });
+    const normA = a > 2 * Math.PI ? 4 * Math.PI - a : a;
+    if (normA > bestArea) {
+      bestArea = normA;
+      bestPoly = poly;
+    }
+  }
+  if (!bestPoly) return null;
+  const c = geoCentroid({ type: 'Polygon', coordinates: bestPoly });
+  if (Number.isFinite(c[0]) && Number.isFinite(c[1])) {
+    return [Number(c[0].toFixed(5)), Number(c[1].toFixed(5))];
+  }
+  return null;
+}
+
+const HK_ENAME_TO_OFFICIAL = {
+  'CENTRAL & WESTERN': ['810001', '中西区'],
+  'WAN CHAI': ['810002', '湾仔区'],
+  EASTERN: ['810003', '东区'],
+  SOUTHERN: ['810004', '南区'],
+  'YAU TSIM MONG': ['810005', '油尖旺区'],
+  'SHAM SHUI PO': ['810006', '深水埗区'],
+  'KOWLOON CITY': ['810007', '九龙城区'],
+  'WONG TAI SIN': ['810008', '黄大仙区'],
+  'KWUN TONG': ['810009', '观塘区'],
+  'TSUEN WAN': ['810010', '荃湾区'],
+  'TUEN MUN': ['810011', '屯门区'],
+  'YUEN LONG': ['810012', '元朗区'],
+  NORTH: ['810013', '北区'],
+  'TAI PO': ['810014', '大埔区'],
+  'SAI KUNG': ['810015', '西贡区'],
+  'SHA TIN': ['810016', '沙田区'],
+  'KWAI TSING': ['810017', '葵青区'],
+  ISLANDS: ['810018', '离岛区'],
+};
+
+const MACAU_FILE_TO_OFFICIAL = [
+  ['fatima.json', '820001', '花地玛堂区'],
+  ['santo-antonio.json', '820002', '花王堂区'],
+  ['sao-lazaro.json', '820003', '望德堂区'],
+  ['se.json', '820004', '大堂区'],
+  ['sao-lourenco.json', '820005', '风顺堂区'],
+  ['carmo.json', '820006', '嘉模堂区'],
+  ['cotai.json', '820007', '路凼填海区'],
+  ['sao-francisco-xavier.json', '820008', '圣方济各堂区'],
+];
+
+function loadHighResHongKong() {
+  const hkPath = '/tmp/heritage_geo/hkmo/hk_18.geojson';
+  if (!fs.existsSync(hkPath)) return null;
+  const raw = JSON.parse(fs.readFileSync(hkPath, 'utf8'));
+  const feats = [];
+  for (const f of raw.features || []) {
+    const ename = String(f.properties?.ENAME || '').trim().toUpperCase();
+    const mapped = HK_ENAME_TO_OFFICIAL[ename];
+    if (!mapped) throw new Error(`Unknown HK district ENAME: ${ename}`);
+    const [cadcode, zhName] = mapped;
+    const gcjGeom = fixD3Geometry(transformGeomWgsToGcj(f.geometry));
+    const center = largestPolyCentroid(gcjGeom);
+    feats.push({
+      type: 'Feature',
+      id: `cn:${cadcode}`,
+      properties: {
+        id: `cn:${cadcode}`,
+        adcode: cadcode,
+        name: zhName,
+        parentId: 'cn:810000',
+        parentCode: '810000',
+        parentName: '香港特别行政区',
+        level: 'district',
+        center,
+      },
+      geometry: gcjGeom,
+    });
+  }
+  // Locally simplify HK 18 districts preserving crisp Victoria Harbour, Kowloon, HK Island & Lantau (~2.5% top vertices ≈ 2,600 pts)
+  const hkTopo = topology({ hk: { type: 'FeatureCollection', features: feats } });
+  const hkPre = topojsonSimplify.presimplify(hkTopo);
+  const hkSimp = topojsonSimplify.simplify(hkPre, topojsonSimplify.quantile(hkPre, 0.972));
+  const hkFc = feature(hkSimp, hkSimp.objects.hk);
+  return hkFc.features.map((f) => ({ ...f, geometry: fixD3Geometry(f.geometry) }));
+}
+
+function loadHighResMacau() {
+  const moDir = '/tmp/heritage_geo/hkmo/macau';
+  if (!fs.existsSync(moDir)) return null;
+  const feats = [];
+  for (const [fn, cadcode, zhName] of MACAU_FILE_TO_OFFICIAL) {
+    const fp = path.join(moDir, fn);
+    if (!fs.existsSync(fp)) return null;
+    const raw = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    const rawGeom =
+      raw.type === 'FeatureCollection'
+        ? raw.features[0].geometry
+        : raw.type === 'Feature'
+          ? raw.geometry
+          : raw;
+    const gcjGeom = fixD3Geometry(transformGeomWgsToGcj(rawGeom));
+    const center = largestPolyCentroid(gcjGeom);
+    feats.push({
+      type: 'Feature',
+      id: `cn:${cadcode}`,
+      properties: {
+        id: `cn:${cadcode}`,
+        adcode: cadcode,
+        name: zhName,
+        parentId: 'cn:820000',
+        parentCode: '820000',
+        parentName: '澳门特别行政区',
+        level: 'district',
+        center,
+      },
+      geometry: gcjGeom,
+    });
+  }
+  // Locally simplify Macau 8 parishes keeping ultra-crisp Peninsula + Taipa + Cotai + Coloane coastlines (~1,000 pts)
+  const moTopo = topology({ mo: { type: 'FeatureCollection', features: feats } });
+  const moPre = topojsonSimplify.presimplify(moTopo);
+  const moSimp = topojsonSimplify.simplify(moPre, topojsonSimplify.quantile(moPre, 0.962));
+  const moFc = feature(moSimp, moSimp.objects.mo);
+  return moFc.features.map((f) => ({ ...f, geometry: fixD3Geometry(f.geometry) }));
+}
+
 function buildChina() {
   const MUNICIPALITIES = new Set(['110000', '120000', '310000', '500000']);
   const SARS = new Set(['810000', '820000']);
 
   const provRaw = JSON.parse(fs.readFileSync('/tmp/map_raw/china/100000_full.json', 'utf8'));
   const provFeatures = [];
-  const cityFeatures = [];
+  const mainlandCityFeatures = [];
+  const sarCityFeatures = [];
 
   const provMetaByAdcode = new Map();
 
@@ -600,18 +778,30 @@ function buildChina() {
     const isTaiwan = adcode === '710000';
     const childType = isMunicipality ? '区县' : isSar ? '分区' : isTaiwan ? '县市' : '地级市';
 
-    // Load child cities / municipality districts / Taiwan counties & cities
+    // Load child cities / municipality districts / Taiwan counties & cities / high-res HK & Macau land districts
     const childPath = `/tmp/map_raw/china/${adcode}_full.json`;
     let childCount = 0;
 
-    if (isTaiwan) {
+    if (adcode === '810000') {
+      const hkFeats = loadHighResHongKong();
+      if (hkFeats && hkFeats.length === 18) {
+        childCount = hkFeats.length;
+        sarCityFeatures.push(...hkFeats);
+      }
+    } else if (adcode === '820000') {
+      const moFeats = loadHighResMacau();
+      if (moFeats && moFeats.length === 8) {
+        childCount = moFeats.length;
+        sarCityFeatures.push(...moFeats);
+      }
+    } else if (isTaiwan) {
       const twPath = '/tmp/map_raw/world_admin1/taiwan_counties.json';
       if (fs.existsSync(twPath)) {
         const twGeo = JSON.parse(fs.readFileSync(twPath, 'utf8'));
         for (const tf of twGeo.features || []) {
           if (!tf.geometry || !['Polygon', 'MultiPolygon'].includes(tf.geometry.type)) continue;
           childCount++;
-          cityFeatures.push({
+          mainlandCityFeatures.push({
             type: 'Feature',
             id: tf.id,
             properties: tf.properties,
@@ -632,7 +822,7 @@ function buildChina() {
         const center = Array.isArray(rawCenter)
           ? [Number(rawCenter[0].toFixed(3)), Number(rawCenter[1].toFixed(3))]
           : null;
-        cityFeatures.push({
+        mainlandCityFeatures.push({
           type: 'Feature',
           id: `cn:${cadcode}`,
           properties: {
@@ -652,7 +842,7 @@ function buildChina() {
 
     const rawCenter = p.centroid || p.center || null;
     const center = Array.isArray(rawCenter)
-      ? [Number(rawCenter[0].toFixed(3)), Number(rawCenter[1].toFixed(3))]
+      ? [Number(rawCenter[0].toFixed(4)), Number(rawCenter[1].toFixed(4))]
       : null;
 
     provMetaByAdcode.set(adcode, {
@@ -670,14 +860,23 @@ function buildChina() {
     });
   }
 
-  // 1. Build simplified & quantized china-cities TopoJSON first (1e5 precision)
-  const cityTopoRaw = topology({ cities: { type: 'FeatureCollection', features: cityFeatures } });
-  const cityPre = topojsonSimplify.presimplify(cityTopoRaw);
-  const citySimp = topojsonSimplify.simplify(cityPre, topojsonSimplify.quantile(cityPre, 0.85));
-  const cityQ = quantize(citySimp, 1e5);
+  // 1A. Simplify Mainland + Taiwan cities/districts together (preserving exact shared provincial borders)
+  const mlTopoRaw = topology({ cities: { type: 'FeatureCollection', features: mainlandCityFeatures } });
+  const mlPre = topojsonSimplify.presimplify(mlTopoRaw);
+  const mlSimp = topojsonSimplify.simplify(mlPre, topojsonSimplify.quantile(mlPre, 0.85));
+  const mlFc = feature(mlSimp, mlSimp.objects.cities);
+
+  // 1B. Combine already-simplified Mainland/TW features with independently high-res HK & Macau land features,
+  //     and quantize at 1e6 (~6m precision nationwide) so Macau's 8 parishes stay razor-sharp at 4,500x zoom!
+  const allCityFeatures = [
+    ...mlFc.features.map((f) => ({ ...f, geometry: fixD3Geometry(f.geometry) })),
+    ...sarCityFeatures,
+  ];
+  const combinedCityTopo = topology({ cities: { type: 'FeatureCollection', features: allCityFeatures } });
+  const cityQ = quantize(combinedCityTopo, 1e6);
   const cityOut = path.join(OUT_DIR, 'china-cities.topo.json');
   fs.writeFileSync(cityOut, JSON.stringify(cityQ));
-  console.log(`china-cities.topo.json: ${cityFeatures.length} cities/districts, ${(fs.statSync(cityOut).size / 1024).toFixed(1)} KB`);
+  console.log(`china-cities.topo.json: ${allCityFeatures.length} cities/districts (1e6 precision, high-res HK/MO), ${(fs.statSync(cityOut).size / 1024).toFixed(1)} KB`);
 
   // 2. Derive EVERY province boundary directly by topologically merging its cities from cityQ!
   //    This guarantees bit-for-bit identical outer borders between provinces and cities/districts (0 edge slivers at any zoom).
@@ -701,12 +900,12 @@ function buildChina() {
     });
   }
 
-  // Quantize derived provinces onto the exact same grid (no extra destructive simplification on shared borders)
+  // Quantize derived provinces onto the exact same 1e6 grid (no extra destructive simplification on shared borders)
   const provTopoRaw = topology({ provinces: { type: 'FeatureCollection', features: provFeatures } });
-  const provQ = quantize(provTopoRaw, 1e5);
+  const provQ = quantize(provTopoRaw, 1e6);
   const provOut = path.join(OUT_DIR, 'china-provinces.topo.json');
   fs.writeFileSync(provOut, JSON.stringify(provQ));
-  console.log(`china-provinces.topo.json: ${provFeatures.length} provinces (exact-merged from cities), ${(fs.statSync(provOut).size / 1024).toFixed(1)} KB`);
+  console.log(`china-provinces.topo.json: ${provFeatures.length} provinces (exact-merged 1e6), ${(fs.statSync(provOut).size / 1024).toFixed(1)} KB`);
 }
 
 const admin1Counts = buildWorldAdmin1();

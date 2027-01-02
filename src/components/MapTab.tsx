@@ -229,8 +229,8 @@ export const MapTab: React.FC = () => {
     () => Math.max(0.24, Math.min(vpSize.width / WORLD_PERIOD, vpSize.height / MAP_H) * 0.85),
     [vpSize]
   );
-  // Support ultra-deep zoom (up to 600x) so Hong Kong 18 districts, Macau 8 parishes, Beijing Dongcheng/Xicheng are huge & crisp!
-  const maxScale = useMemo(() => Math.max(520, (vpSize.width / MAP_W) * 760), [vpSize]);
+  // Support ultra-deep zoom (up to 4800x) so Macau's 8 tiny parishes (e.g. 望德堂区) and HK's 18 districts fill the screen crisply!
+  const maxScale = useMemo(() => Math.max(4800, (vpSize.width / MAP_W) * 5200), [vpSize]);
 
   const computeWorldCamera = useCallback((vw: number, vh: number): CameraState => {
     const fitW = (vw * 0.98) / WORLD_PERIOD;
@@ -258,9 +258,9 @@ export const MapTab: React.FC = () => {
       const availW = Math.max(120, vw - padX * 2);
       const availH = Math.max(140, vh - topInset - bottomInset - padY * 2);
 
-      // Tiny floor (0.12) lets small territories like Hong Kong (bw ~1.6) or Macau (bw ~0.35) zoom cleanly to fill the viewport
-      const bw = Math.max(bounds[1][0] - bounds[0][0], 0.12);
-      const bh = Math.max(bounds[1][1] - bounds[0][1], 0.12);
+      // Tiny floor (0.035) lets even tiny Macau parishes (bw ~0.03) and Hong Kong districts zoom cleanly to fill the viewport
+      const bw = Math.max(bounds[1][0] - bounds[0][0], 0.035);
+      const bh = Math.max(bounds[1][1] - bounds[0][1], 0.035);
       const targetK = clamp(Math.min(availW / bw, availH / bh) * 0.88, minScale, maxScale);
       const cx = (bounds[0][0] + bounds[1][0]) / 2;
       const cy = (bounds[0][1] + bounds[1][1]) / 2;
