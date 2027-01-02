@@ -964,6 +964,7 @@ interface RegionHeritageModalProps {
   open: boolean;
   region: MapRegionFeature | null;
   items: HeritageItem[];
+  supersededIds?: Set<string>;
   checkins: Record<string, CheckinRecord>;
   weiboLinksByItemId: Record<string, WeiboLinkRecord[]>;
   onToggleCheckin: (itemId: string) => Promise<void>;
@@ -977,6 +978,7 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
   open,
   region,
   items,
+  supersededIds,
   checkins,
   weiboLinksByItemId,
   onToggleCheckin,
@@ -998,6 +1000,12 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
     }
   }, [open, region?.id]);
 
+  // Deduplicated combined list: drop Shengbao items already upgraded to Guobao
+  const dedupedAllItems = useMemo(() => {
+    if (!supersededIds || supersededIds.size === 0) return items;
+    return items.filter((it) => !(it.listId === 'shengbao' && supersededIds.has(it.id)));
+  }, [items, supersededIds]);
+
   const listCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const item of items) {
@@ -1007,8 +1015,8 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
   }, [items]);
 
   const checkedTotal = useMemo(
-    () => items.reduce((acc, it) => acc + (checkins[it.id] ? 1 : 0), 0),
-    [items, checkins]
+    () => dedupedAllItems.reduce((acc, it) => acc + (checkins[it.id] ? 1 : 0), 0),
+    [dedupedAllItems, checkins]
   );
 
   const availableLists = useMemo(
@@ -1018,7 +1026,8 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return items.filter((item) => {
+    const base = listFilter === 'all' ? dedupedAllItems : items;
+    return base.filter((item) => {
       if (listFilter !== 'all' && item.listId !== listFilter) return false;
       const isChecked = Boolean(checkins[item.id]);
       if (statusFilter === 'checked' && !isChecked) return false;
@@ -1026,7 +1035,7 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
       if (q && !item._haystack.includes(q)) return false;
       return true;
     });
-  }, [items, listFilter, statusFilter, query, checkins]);
+  }, [dedupedAllItems, items, listFilter, statusFilter, query, checkins]);
 
   if (!open || !region) return null;
 
@@ -1058,7 +1067,7 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
                 {region.props.name}
               </h2>
               <div className="map-heritage-modal-sub">
-                共收录 {items.length} 项名录 · 已打卡 {checkedTotal} 项
+                共收录 {dedupedAllItems.length} 项名录 · 已打卡 {checkedTotal} 项
               </div>
             </div>
           </div>
@@ -1085,7 +1094,7 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
                 setVisibleLimit(PAGE_SIZE);
               }}
             >
-              全部 ({items.length})
+              全部 ({dedupedAllItems.length})
             </button>
             {availableLists.map((meta) => (
               <button

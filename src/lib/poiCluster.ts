@@ -39,17 +39,101 @@ export interface RenderedPoiCluster {
   items: HeritageItem[];
 }
 
+const LIST_TIER_PRIORITY: Record<string, number> = {
+  'world-heritage': 0,
+  guobao: 1,
+  'forbidden-195': 2,
+  'taiwan-guobao': 3,
+  'japan-kokuhou': 4,
+  'korea-gukbo': 5,
+  'dprk-gukbo': 6,
+  'vietnam-baovat': 7,
+  shengbao: 8,
+};
+
+function normalizeHeritageName(raw: string): string {
+  return (raw || '')
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/[\s·•、，,（）()【】[\]“”"'《》\-—]/g, '')
+    .trim();
+}
+
+/**
+ * Identifies provincial heritage items (`shengbao`) that have been upgraded to
+ * National Key Cultural Relics (`guobao`), so in combined map views we only keep
+ * the highest designation (`guobao`) and avoid counting the same site twice.
+ */
+export function buildSupersededShengbaoSet(allItems: HeritageItem[]): Set<string> {
+  const gbByProvName = new Set<string>();
+  const gbByBucket = new Map<string, string[]>();
+
+  for (let i = 0; i < allItems.length; i++) {
+    const it = allItems[i];
+    if (it.listId !== 'guobao') continue;
+    const norm = normalizeHeritageName(it.name);
+    if (norm.length >= 2) {
+      gbByProvName.add(`${it.group1}|${norm}`);
+    }
+    if (typeof it.lat === 'number' && typeof it.lng === 'number') {
+      const bk = `${Math.round(it.lat * 2000)}:${Math.round(it.lng * 2000)}`;
+      let arr = gbByBucket.get(bk);
+      if (!arr) {
+        arr = [];
+        gbByBucket.set(bk, arr);
+      }
+      arr.push(norm);
+    }
+  }
+
+  const superseded = new Set<string>();
+  for (let i = 0; i < allItems.length; i++) {
+    const it = allItems[i];
+    if (it.listId !== 'shengbao') continue;
+    const norm = normalizeHeritageName(it.name);
+
+    // 1. Exact normalized name match in the same province
+    if (norm.length >= 2 && gbByProvName.has(`${it.group1}|${norm}`)) {
+      superseded.add(it.id);
+      continue;
+    }
+
+    // 2. Same ~55m coordinate bucket with a Guobao item whose name overlaps or whose desc states upgrade to Guobao
+    if (typeof it.lat === 'number' && typeof it.lng === 'number') {
+      const bk = `${Math.round(it.lat * 2000)}:${Math.round(it.lng * 2000)}`;
+      const gbNames = gbByBucket.get(bk);
+      if (gbNames && gbNames.length > 0) {
+        const desc = it.desc || '';
+        const mentionsGuobao =
+          desc.includes('全国重点文物保护单位') ||
+          desc.includes('全国重点') ||
+          desc.includes('列为国保') ||
+          desc.includes('公布为国保') ||
+          desc.includes('升为国保');
+        const nameOverlaps =
+          norm.length >= 2 &&
+          gbNames.some(
+            (gn) => gn.length >= 2 && (gn.includes(norm) || norm.includes(gn))
+          );
+        if (mentionsGuobao || nameOverlaps) {
+          superseded.add(it.id);
+        }
+      }
+    }
+  }
+
+  return superseded;
+}
+
 /**
  * Group all heritage items with valid coordinates into deduplicated physical spots
  * (~50m grid bucket so same-museum items like 故宫博物院 / 中国国家博物馆 / 台北故宫 stack cleanly into one venue pin).
- * Runs once when `allItems` loads (< 10ms for 8,982 items).
+ * Runs once when `allItems` loads.
  */
 export function buildProjectedPoiSpots(allItems: HeritageItem[]): ProjectedPoiSpot[] {
   const buckets = new Map<string, { items: HeritageItem[]; sumLat: number; sumLng: number }>();
 
   for (const item of allItems) {
     if (typeof item.lat !== 'number' || typeof item.lng !== 'number') continue;
-    // Bucket to ~55m (0.0005 deg) + venue name if present so nearby distinct venues don't merge prematurely
     const latKey = Math.round(item.lat * 2000);
     const lngKey = Math.round(item.lng * 2000);
     const key = `${latKey}:${lngKey}`;
@@ -65,6 +149,13 @@ export function buildProjectedPoiSpots(allItems: HeritageItem[]): ProjectedPoiSp
 
   const spots: ProjectedPoiSpot[] = [];
   for (const [spotKey, b] of buckets) {
+    // Sort colocated items by highest heritage tier first (世遗 > 国保 > 195 > ... > 省保)
+    if (b.items.length > 1) {
+      b.items.sort(
+        (a, c) => (LIST_TIER_PRIORITY[a.listId] ?? 9) - (LIST_TIER_PRIORITY[c.listId] ?? 9)
+      );
+    }
+
     const count = b.items.length;
     const lat = b.sumLat / count;
     const lng = b.sumLng / count;
@@ -84,7 +175,7 @@ export function buildProjectedPoiSpots(allItems: HeritageItem[]): ProjectedPoiSp
       }
     }
 
-    // Pick cleanest venue/spot label
+    // Pick cleanest scenic-spot / museum label (NEVER fall back to administrative district like 海淀区!)
     let label = first.name;
     if (count > 1) {
       const venueCounts = new Map<string, number>();
@@ -103,9 +194,8 @@ export function buildProjectedPoiSpots(allItems: HeritageItem[]): ProjectedPoiSp
           }
         }
         label = bestVenue;
-      } else if (first.location) {
-        const parts = first.location.split('·').map((s) => s.trim()).filter(Boolean);
-        label = parts[parts.length - 1] || first.name;
+      } else {
+        label = first.name;
       }
     }
 
@@ -128,6 +218,7 @@ export interface ClusterViewportParams {
   spots: ProjectedPoiSpot[];
   listFilter: string; // 'all' or specific listId
   statusFilter: 'all' | 'unchecked' | 'checked';
+  supersededIds?: Set<string>;
   checkins: Record<string, CheckinRecord>;
   camera: { x: number; y: number; k: number };
   vpWidth: number;
@@ -145,6 +236,7 @@ export function clusterVisiblePois(params: ClusterViewportParams): RenderedPoiCl
     spots,
     listFilter,
     statusFilter,
+    supersededIds,
     checkins,
     camera,
     vpWidth,
@@ -158,6 +250,7 @@ export function clusterVisiblePois(params: ClusterViewportParams): RenderedPoiCl
   const bottomClip = hasBottomSheet ? vpHeight - 205 : vpHeight - 36;
   const pad = 28;
   const cellSize = k > 60 ? 38 : 46;
+  const dedupShengbao = listFilter === 'all' && Boolean(supersededIds && supersededIds.size > 0);
 
   // Map-space vertical cull bounds
   const minMapY = (topClip - pad - ty) / k;
@@ -185,29 +278,21 @@ export function clusterVisiblePois(params: ClusterViewportParams): RenderedPoiCl
     const spot = spots[i];
     if (spot.mapY < minMapY || spot.mapY > maxMapY) continue;
 
-    // Filter items inside this spot
-    let matchedItems: HeritageItem[] | null = null;
+    // Filter items inside this spot (deduplicating Guobao-upgraded Shengbao when viewing all lists)
+    const tmp: HeritageItem[] = [];
     let checkedInSpot = 0;
-
-    if (listFilter === 'all' && statusFilter === 'all') {
-      matchedItems = spot.items;
-      for (let j = 0; j < matchedItems.length; j++) {
-        if (checkins[matchedItems[j].id]) checkedInSpot++;
-      }
-    } else {
-      const tmp: HeritageItem[] = [];
-      for (let j = 0; j < spot.items.length; j++) {
-        const it = spot.items[j];
-        if (listFilter !== 'all' && it.listId !== listFilter) continue;
-        const isChk = Boolean(checkins[it.id]);
-        if (statusFilter === 'checked' && !isChk) continue;
-        if (statusFilter === 'unchecked' && isChk) continue;
-        tmp.push(it);
-        if (isChk) checkedInSpot++;
-      }
-      if (tmp.length === 0) continue;
-      matchedItems = tmp;
+    for (let j = 0; j < spot.items.length; j++) {
+      const it = spot.items[j];
+      if (listFilter !== 'all' && it.listId !== listFilter) continue;
+      if (dedupShengbao && it.listId === 'shengbao' && supersededIds!.has(it.id)) continue;
+      const isChk = Boolean(checkins[it.id]);
+      if (statusFilter === 'checked' && !isChk) continue;
+      if (statusFilter === 'unchecked' && isChk) continue;
+      tmp.push(it);
+      if (isChk) checkedInSpot++;
     }
+    if (tmp.length === 0) continue;
+    const matchedItems = tmp;
 
     const sy = spot.mapY * k + ty;
     if (sy < topClip - pad || sy > bottomClip + pad) continue;
@@ -264,32 +349,33 @@ export function clusterVisiblePois(params: ClusterViewportParams): RenderedPoiCl
     const sy = acc.sumSy / acc.weight;
     if (sx < -12 || sx > vpWidth + 12 || sy < topClip - 8 || sy > bottomClip + 8) continue;
 
-    // Pick dominant listId for single-spot/list coloring
+    // Sort cluster items by highest tier so the representative label & icon favor 世遗/国保 over 省保
+    if (acc.items.length > 1) {
+      acc.items.sort(
+        (a, b) => (LIST_TIER_PRIORITY[a.listId] ?? 9) - (LIST_TIER_PRIORITY[b.listId] ?? 9)
+      );
+    }
+
     const firstItem = acc.items[0];
     let primaryListId = firstItem.listId;
     if (acc.items.length > 1 && listFilter === 'all') {
-      const listCounts = new Map<string, number>();
-      let bestCnt = 0;
-      for (let m = 0; m < acc.items.length; m++) {
-        const lid = acc.items[m].listId;
-        const c = (listCounts.get(lid) || 0) + 1;
-        listCounts.set(lid, c);
-        if (c > bestCnt) {
-          bestCnt = c;
-          primaryListId = lid;
-        }
+      // Highest-priority tier leads the pin color (e.g. 国保 bronze over 省保 teal)
+      primaryListId = firstItem.listId;
+    }
+
+    // Determine scenic spot label cleanly (always actual site/venue name, never a district)
+    let label = firstItem.name;
+    if (acc.spotCount === 1) {
+      if (acc.items.length === 1) {
+        label = firstItem.name;
+      } else {
+        label = firstItem.venue || acc.firstSpot.label || firstItem.name;
       }
+    } else {
+      const leadName = firstItem.venue || firstItem.name;
+      label = `${leadName} 等 ${acc.spotCount} 处`;
     }
 
-    // Determine single-spot label nicely
-    let label = acc.firstSpot.label;
-    if (acc.spotCount === 1 && acc.items.length === 1) {
-      label = acc.items[0].name;
-    } else if (acc.spotCount > 1) {
-      label = `${acc.firstSpot.label} 等 ${acc.spotCount} 处`;
-    }
-
-    // Clamp base map bounds cleanly
     const bMinX = Number.isFinite(acc.minX) ? acc.minX : MAP_W / 2;
     const bMaxX = Number.isFinite(acc.maxX) ? acc.maxX : MAP_W / 2;
 

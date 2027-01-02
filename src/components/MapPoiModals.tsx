@@ -327,6 +327,7 @@ export const PoiSpotModal: React.FC<PoiSpotModalProps> = ({
 interface NearbyHeritageModalProps {
   open: boolean;
   allItems: HeritageItem[];
+  supersededIds?: Set<string>;
   checkins: Record<string, CheckinRecord>;
   weiboLinksByItemId: Record<string, WeiboLinkRecord[]>;
   userLocation: { lat: number; lng: number } | null;
@@ -351,6 +352,7 @@ const RADIUS_OPTIONS = [
 export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
   open,
   allItems,
+  supersededIds,
   checkins,
   weiboLinksByItemId,
   userLocation,
@@ -388,6 +390,7 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
     if (!open) return [];
     const results: Array<{ item: HeritageItem; distKm: number }> = [];
     const { lat: aLat, lng: aLng } = activeAnchor;
+    const dedupShengbao = listFilter === 'all' && Boolean(supersededIds && supersededIds.size > 0);
 
     // Fast degree pre-filter when radius is finite
     const latDegLimit = Number.isFinite(radiusKm) ? radiusKm / 110.5 + 0.1 : 180;
@@ -396,6 +399,7 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
       const item = allItems[i];
       if (typeof item.lat !== 'number' || typeof item.lng !== 'number') continue;
       if (listFilter !== 'all' && item.listId !== listFilter) continue;
+      if (dedupShengbao && item.listId === 'shengbao' && supersededIds!.has(item.id)) continue;
       if (uncheckedOnly && checkins[item.id]) continue;
       if (Math.abs(item.lat - aLat) > latDegLimit) continue;
 
@@ -407,7 +411,7 @@ export const NearbyHeritageModal: React.FC<NearbyHeritageModalProps> = ({
 
     results.sort((a, b) => a.distKm - b.distKm);
     return Number.isFinite(radiusKm) ? results : results.slice(0, 100);
-  }, [open, allItems, activeAnchor, radiusKm, listFilter, uncheckedOnly, checkins]);
+  }, [open, allItems, supersededIds, activeAnchor, radiusKm, listFilter, uncheckedOnly, checkins]);
 
   if (!open) return null;
 

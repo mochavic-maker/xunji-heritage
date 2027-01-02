@@ -32,6 +32,7 @@ import {
 } from '../data/mapLoader';
 import {
   buildProjectedPoiSpots,
+  buildSupersededShengbaoSet,
   clusterVisiblePois,
   type RenderedPoiCluster,
 } from '../lib/poiCluster';
@@ -994,6 +995,20 @@ export const MapTab: React.FC = () => {
     expandedCountryCode,
   ]);
 
+  // Identify provincial heritage entries already upgraded to National Key Cultural Relics (国保优先去重)
+  const supersededShengbaoIds = useMemo(
+    () => buildSupersededShengbaoSet(allItems),
+    [allItems]
+  );
+
+  // Deduplicated regional heritage list for bottom sheet summary count
+  const dedupedRegionHeritageItems = useMemo(() => {
+    if (supersededShengbaoIds.size === 0) return selectedRegionHeritageItems;
+    return selectedRegionHeritageItems.filter(
+      (it) => !(it.listId === 'shengbao' && supersededShengbaoIds.has(it.id))
+    );
+  }, [selectedRegionHeritageItems, supersededShengbaoIds]);
+
   // Pre-project & group all heritage items with WGS-84 coordinates lazily when 文物点 is enabled
   const allPoiSpots = useMemo(
     () => (showPois ? buildProjectedPoiSpots(allItems) : []),
@@ -1007,6 +1022,7 @@ export const MapTab: React.FC = () => {
       spots: allPoiSpots,
       listFilter: poiListFilter,
       statusFilter: poiStatusFilter,
+      supersededIds: supersededShengbaoIds,
       checkins,
       camera,
       vpWidth: vpSize.width,
@@ -1020,6 +1036,7 @@ export const MapTab: React.FC = () => {
     allPoiSpots,
     poiListFilter,
     poiStatusFilter,
+    supersededShengbaoIds,
     checkins,
     camera,
     vpSize.width,
@@ -1101,6 +1118,12 @@ export const MapTab: React.FC = () => {
       if (performance.now() < lastDragSuppressUntilRef.current) return;
       setFocusedItemPin(null);
 
+      // Single-item pin or label tap -> open item detail sheet directly in 1 tap
+      if (cluster.totalCount === 1 && cluster.items[0]) {
+        openItemDetail(cluster.items[0].id);
+        return;
+      }
+
       const curK = cameraRef.current.k;
       const spreadPx =
         Math.max(
@@ -1134,7 +1157,7 @@ export const MapTab: React.FC = () => {
         maxZoomCap
       );
     },
-    [selectedRegionId, flyToBounds]
+    [selectedRegionId, flyToBounds, openItemDetail]
   );
 
   const handleRequestGps = useCallback(() => {
@@ -1841,7 +1864,7 @@ export const MapTab: React.FC = () => {
         {showPois && visiblePoiClusters.length > 0 && (
           <div className="map-poi-layer" aria-label="文化遗产点位标记">
             {(() => {
-              const showPoiPills = streetEnabled && camera.k >= 55;
+              const showPoiPills = (streetEnabled && camera.k >= 42) || camera.k >= 120;
               const pillBoxes: Array<[number, number, number, number]> = [];
               return visiblePoiClusters.map((c) => {
                 const allChecked = c.checkedCount > 0 && c.checkedCount === c.totalCount;
@@ -1860,7 +1883,11 @@ export const MapTab: React.FC = () => {
                         : 'size-sm';
 
                 let pillText: string | null = null;
-                if (showPoiPills && (isSingleItem || isVenueStack) && pillBoxes.length < 28) {
+                if (
+                  showPoiPills &&
+                  (isSingleItem || isVenueStack || c.totalCount <= 5) &&
+                  pillBoxes.length < 30
+                ) {
                   const rawLbl = c.label.length > 10 ? c.label.slice(0, 9) + '…' : c.label;
                   const estW = rawLbl.length * 10 + 14;
                   const bx0 = c.sx - estW / 2;
@@ -1963,7 +1990,7 @@ export const MapTab: React.FC = () => {
           admin1Store={admin1Store}
           region={selectedRegion}
           mapMarks={mapMarks}
-          heritageItems={selectedRegionHeritageItems}
+          heritageItems={dedupedRegionHeritageItems}
           checkins={checkins}
           onOpenHeritageList={() => setHeritageModalOpen(true)}
           showChinaProvinces={showChinaProvinces}
@@ -1993,6 +2020,7 @@ export const MapTab: React.FC = () => {
         open={heritageModalOpen}
         region={selectedRegion}
         items={selectedRegionHeritageItems}
+        supersededIds={supersededShengbaoIds}
         checkins={checkins}
         weiboLinksByItemId={weiboLinksByItemId}
         onToggleCheckin={async (itemId) => {
@@ -2022,6 +2050,7 @@ export const MapTab: React.FC = () => {
       <NearbyHeritageModal
         open={nearbyOpen}
         allItems={allItems}
+        supersededIds={supersededShengbaoIds}
         checkins={checkins}
         weiboLinksByItemId={weiboLinksByItemId}
         userLocation={userLocation}
