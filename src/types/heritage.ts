@@ -6,7 +6,7 @@ export interface HeritageListMeta {
   totalCount: number;
   dataUrl: string;
   /** Thematic badge accent style key */
-  theme: 'cinnabar' | 'bronze' | 'jade' | 'indigo' | 'plum';
+  theme: 'cinnabar' | 'bronze' | 'jade' | 'indigo' | 'plum' | 'celadon' | 'slate' | 'ochre';
   filterLabels: {
     group1: string;
     group2: string;

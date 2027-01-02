@@ -32,6 +32,15 @@
   --plum: #7A4458;
   --plum-soft: rgba(122, 68, 88, 0.105);
 
+  --celadon: #2B6E7D;
+  --celadon-soft: rgba(43, 110, 125, 0.105);
+
+  --slate: #4A5568;
+  --slate-soft: rgba(74, 85, 104, 0.11);
+
+  --ochre: #8F4F2B;
+  --ochre-soft: rgba(143, 79, 43, 0.105);
+
   /* Typography */
   --font-serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif CN", Georgia, serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Microsoft YaHei", sans-serif;
@@ -601,6 +610,21 @@ img {
   color: var(--plum);
 }
 
+.heritage-pill.theme-celadon {
+  background: var(--celadon-soft);
+  color: var(--celadon);
+}
+
+.heritage-pill.theme-slate {
+  background: var(--slate-soft);
+  color: var(--slate);
+}
+
+.heritage-pill.theme-ochre {
+  background: var(--ochre-soft);
+  color: var(--ochre);
+}
+
 /* Empty State */
 .empty-state {
   margin: 26px 16px;
@@ -727,6 +751,21 @@ img {
   box-shadow: 0 4px 14px rgba(122, 68, 88, 0.14);
 }
 
+.list-tab-card.active.theme-celadon {
+  border-color: var(--celadon);
+  box-shadow: 0 4px 14px rgba(43, 110, 125, 0.14);
+}
+
+.list-tab-card.active.theme-slate {
+  border-color: var(--slate);
+  box-shadow: 0 4px 14px rgba(74, 85, 104, 0.14);
+}
+
+.list-tab-card.active.theme-ochre {
+  border-color: var(--ochre);
+  box-shadow: 0 4px 14px rgba(143, 79, 43, 0.14);
+}
+
 .list-tab-name {
   font-size: 12.5px;
   font-weight: 600;
@@ -760,6 +799,18 @@ img {
 
 .list-tab-card.theme-plum .list-tab-count strong {
   color: var(--plum);
+}
+
+.list-tab-card.theme-celadon .list-tab-count strong {
+  color: var(--celadon);
+}
+
+.list-tab-card.theme-slate .list-tab-count strong {
+  color: var(--slate);
+}
+
+.list-tab-card.theme-ochre .list-tab-count strong {
+  color: var(--ochre);
 }
 
 /* Progress Card */
@@ -811,6 +862,18 @@ img {
   color: var(--plum);
 }
 
+.progress-banner.theme-celadon .progress-banner-stat {
+  color: var(--celadon);
+}
+
+.progress-banner.theme-slate .progress-banner-stat {
+  color: var(--slate);
+}
+
+.progress-banner.theme-ochre .progress-banner-stat {
+  color: var(--ochre);
+}
+
 .progress-track {
   width: 100%;
   height: 6px;
@@ -841,6 +904,18 @@ img {
 
 .progress-banner.theme-plum .progress-fill {
   background: var(--plum);
+}
+
+.progress-banner.theme-celadon .progress-fill {
+  background: var(--celadon);
+}
+
+.progress-banner.theme-slate .progress-fill {
+  background: var(--slate);
+}
+
+.progress-banner.theme-ochre .progress-fill {
+  background: var(--ochre);
 }
 
 .progress-banner-sub {
@@ -2523,6 +2598,21 @@ img {
 .map-heritage-mini-chip.theme-plum {
   background: var(--plum-soft);
   color: var(--plum);
+}
+
+.map-heritage-mini-chip.theme-celadon {
+  background: var(--celadon-soft);
+  color: var(--celadon);
+}
+
+.map-heritage-mini-chip.theme-slate {
+  background: var(--slate-soft);
+  color: var(--slate);
+}
+
+.map-heritage-mini-chip.theme-ochre {
+  background: var(--ochre-soft);
+  color: var(--ochre);
 }
 
 .map-heritage-bar-cta {

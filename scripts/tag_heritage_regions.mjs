@@ -688,33 +688,125 @@ function tagWorldHeritage() {
   );
 }
 
+// ============================================================
+// 6. Taiwan National Treasures (389) -> 100% Taiwan County/City
+// ============================================================
+function tagTaiwan() {
+  const path = 'public/data/taiwan-guobao.json';
+  if (!fs.existsSync(path)) return;
+  const items = JSON.parse(fs.readFileSync(path, 'utf8'));
+  const twByName = new Map();
+  for (const f of cnCityFc.features) {
+    if (f.properties.parentId === 'cn:710000') {
+      twByName.set(f.properties.name, f.properties.id);
+    }
+  }
+  let mapped = 0;
+  for (const item of items) {
+    const city = (item.group3 || '').trim();
+    const id = twByName.get(city);
+    if (!id) throw new Error(`Unmapped Taiwan city: ${city} (${item.name})`);
+    item.regionIds = [id];
+    mapped++;
+  }
+  fs.writeFileSync(path, JSON.stringify(items));
+  console.log(`taiwan-guobao.json: mapped ${mapped}/${items.length} (100%)`);
+}
+
+// ============================================================
+// 7. DPRK National Treasures (193) -> 100% North Korea Admin-1
+// ============================================================
+function tagDprk() {
+  const path = 'public/data/dprk-gukbo.json';
+  if (!fs.existsSync(path)) return;
+  const items = JSON.parse(fs.readFileSync(path, 'utf8'));
+  const kpMap = {
+    平壤直辖市: 'adm1:KP-01',
+    平安南道: 'adm1:KP-02',
+    南浦特别市: 'adm1:KP-02',
+    平安北道: 'adm1:KP-03',
+    慈江道: 'adm1:KP-04',
+    黄海南道: 'adm1:KP-05',
+    黄海北道: 'adm1:KP-06',
+    开城特别市: 'adm1:KP-06',
+    江原道: 'adm1:KP-07',
+    咸镜南道: 'adm1:KP-08',
+    咸镜北道: 'adm1:KP-09',
+    两江道: 'adm1:KP-10',
+    罗先市: 'adm1:KP-13',
+  };
+  let mapped = 0;
+  for (const item of items) {
+    const prov = (item.group1 || '').trim();
+    const id = kpMap[prov];
+    if (!id) throw new Error(`Unmapped DPRK province: ${prov} (${item.name})`);
+    item.regionIds = [id];
+    mapped++;
+  }
+  fs.writeFileSync(path, JSON.stringify(items));
+  console.log(`dprk-gukbo.json: mapped ${mapped}/${items.length} (100%)`);
+}
+
+// ============================================================
+// 8. Vietnam National Treasures (357) -> 100% 2025 34-Province Admin-1
+// ============================================================
+function tagVietnam() {
+  const path = 'public/data/vietnam-baovat.json';
+  if (!fs.existsSync(path)) return;
+  const items = JSON.parse(fs.readFileSync(path, 'utf8'));
+  const vnFeats = admin1ByCountry.get('704') || [];
+  const vnByName = new Map();
+  for (const f of vnFeats) {
+    vnByName.set(f.properties.name, f.properties.id);
+  }
+  let mapped = 0;
+  for (const item of items) {
+    const prov = (item.group1 || '').trim();
+    const id = vnByName.get(prov);
+    if (!id) throw new Error(`Unmapped Vietnam province: ${prov} (${item.name})`);
+    item.regionIds = [id];
+    mapped++;
+  }
+  fs.writeFileSync(path, JSON.stringify(items));
+  console.log(`vietnam-baovat.json: mapped ${mapped}/${items.length} (100%)`);
+}
+
 tagForbidden195();
 tagJapan();
 tagKorea();
+tagTaiwan();
+tagDprk();
+tagVietnam();
 tagGuobao();
 tagWorldHeritage();
 
-// Spot-check Beijing Dongcheng (cn:110101), Japan Nara (adm1:JP-29), and Vietnam Da Nang (adm1:VN-DN)!
+// Spot-check key regions across all 8 checklists!
 for (const [label, targetId] of [
   ['北京市东城区 (cn:110101)', 'cn:110101'],
-  ['北京市西城区 (cn:110102)', 'cn:110102'],
+  ['台湾省台北市 (cn:TW-TPE)', 'cn:TW-TPE'],
   ['日本奈良县 (adm1:JP-29)', 'adm1:JP-29'],
+  ['朝鲜平壤 (adm1:KP-01)', 'adm1:KP-01'],
+  ['越南河内市 (adm1:VN-HN)', 'adm1:VN-HN'],
   ['越南岘港市 (adm1:VN-DN)', 'adm1:VN-DN'],
 ]) {
   const counts = {};
   const samples = [];
   for (const file of [
-    'forbidden-195.json',
-    'guobao.json',
     'world-heritage.json',
+    'guobao.json',
+    'forbidden-195.json',
+    'taiwan-guobao.json',
     'japan-kokuhou.json',
     'korea-gukbo.json',
+    'dprk-gukbo.json',
+    'vietnam-baovat.json',
   ]) {
+    if (!fs.existsSync('public/data/' + file)) continue;
     const arr = JSON.parse(fs.readFileSync('public/data/' + file, 'utf8'));
     const hits = arr.filter((x) => (x.regionIds || []).includes(targetId));
     if (hits.length > 0) {
       counts[file.replace('.json', '')] = hits.length;
-      samples.push(`${file.replace('.json', '')}: ${hits.slice(0, 3).map((x) => x.name).join('、')}`);
+      samples.push(`${file.replace('.json', '')}: ${hits.slice(0, 2).map((x) => x.name).join('、')}`);
     }
   }
   console.log(`SPOT-CHECK ${label}:`, counts, '|', samples.join(' ; '));

@@ -72,7 +72,10 @@ export const ListsTab: React.FC = () => {
       if (item.group3) s3.set(item.group3, (s3.get(item.group3) || 0) + 1);
     }
 
-    const batchOrder = ['第一批', '第二批', '第三批', '第四批', '第五批', '第六批', '第七批', '第八批'];
+    const batchOrder = [
+      '第一批', '第二批', '第三批', '第四批', '第五批', '第六批', '第七批',
+      '第八批', '第九批', '第十批', '第十一批', '第十二批', '第十三批', '第十四批',
+    ];
     const sortEntries = (m: Map<string, number>, pinChina = false) => {
       return Array.from(m.entries()).sort((a, b) => {
         if (pinChina) {
