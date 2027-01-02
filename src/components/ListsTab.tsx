@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Image as ImageIcon, RotateCcw, Search, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { HERITAGE_LISTS } from '../data/listRegistry';
+import { getCheckedStampChar, HERITAGE_LISTS } from '../data/listRegistry';
 
 const PAGE_SIZE = 60;
 
@@ -318,7 +318,7 @@ export const ListsTab: React.FC = () => {
                   aria-pressed={isChecked}
                   onClick={(e) => handleToggleStamp(e, item.id, item.name)}
                 >
-                  <span className="stamp-char">{isChecked ? '迹' : '○'}</span>
+                  <span className="stamp-char">{isChecked ? getCheckedStampChar(item) : '○'}</span>
                 </button>
 
                 <button

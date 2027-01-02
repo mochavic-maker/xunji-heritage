@@ -1338,8 +1338,9 @@ img {
 .detail-desc {
   margin: 0 0 14px;
   font-size: 13.5px;
-  line-height: 1.65;
+  line-height: 1.68;
   color: var(--ink-secondary);
+  white-space: pre-line;
 }
 
 .detail-action-row {

@@ -23,9 +23,9 @@ export const HERITAGE_LISTS: HeritageListMeta[] = [
   {
     id: 'guobao',
     name: '全国重点文物保护单位',
-    shortName: '全国国保单位',
-    subtitle: '国务院公布第一至八批全国重点文物保护单位（含第八批合并项）',
-    totalCount: 5108,
+    shortName: '国保单位',
+    subtitle: '国务院公布第一至八批全国重点文物保护单位完整名录（共 5,058 处，子项与合并项归入主项介绍）',
+    totalCount: 5058,
     dataUrl: './data/guobao.json',
     theme: 'bronze',
     filterLabels: {
@@ -37,7 +37,7 @@ export const HERITAGE_LISTS: HeritageListMeta[] = [
   {
     id: 'world-heritage',
     name: '世界遗产名录',
-    shortName: '全球世界遗产',
+    shortName: '世界遗产',
     subtitle: 'UNESCO 世界遗产完整名录（全球 174 个国家与地区，更新至 2026）',
     totalCount: 1273,
     dataUrl: './data/world-heritage.json',
@@ -77,6 +77,29 @@ export const HERITAGE_LISTS: HeritageListMeta[] = [
     },
   },
 ];
+
+const GUOBAO_BATCH_CHAR: Record<string, string> = {
+  第一批: '一',
+  第二批: '二',
+  第三批: '三',
+  第四批: '四',
+  第五批: '五',
+  第六批: '六',
+  第七批: '七',
+  第八批: '八',
+};
+
+/** Returns the Chinese seal character displayed inside the red check-in stamp box when checked */
+export function getCheckedStampChar(item: HeritageItem): string {
+  if (item.listId === 'forbidden-195') return '中';
+  if (item.listId === 'japan-kokuhou') return '日';
+  if (item.listId === 'korea-gukbo') return '韩';
+  if (item.listId === 'guobao') {
+    const batch = item.batch || item.group3 || '';
+    return GUOBAO_BATCH_CHAR[batch] || '国';
+  }
+  return '迹';
+}
 
 export const LIST_META_MAP: Record<string, HeritageListMeta> = Object.fromEntries(
   HERITAGE_LISTS.map((m) => [m.id, m])

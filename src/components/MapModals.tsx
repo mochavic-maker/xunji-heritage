@@ -15,7 +15,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { HERITAGE_LISTS, LIST_META_MAP } from '../data/listRegistry';
+import { getCheckedStampChar, HERITAGE_LISTS, LIST_META_MAP } from '../data/listRegistry';
 import {
   getLevelLabel,
   type Admin1IndexEntry,
@@ -1182,7 +1182,7 @@ export const RegionHeritageModal: React.FC<RegionHeritageModalProps> = ({
                         onToggleCheckin(item.id);
                       }}
                     >
-                      {isChecked ? <Check size={16} strokeWidth={2.8} /> : <span className="stamp-char">寻</span>}
+                      <span className="stamp-char">{isChecked ? getCheckedStampChar(item) : '○'}</span>
                     </button>
 
                     <button

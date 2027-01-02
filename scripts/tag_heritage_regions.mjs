@@ -462,25 +462,33 @@ function tagGuobao() {
     );
   }
 
+  let extraLocsById = {};
+  const extraPath = '/tmp/heritage_geo/guobao_extra_locs.json';
+  if (fs.existsSync(extraPath)) {
+    extraLocsById = JSON.parse(fs.readFileSync(extraPath, 'utf8'));
+  }
+
   let exactCityCount = 0;
   let provOnlyCount = 0;
   let unmappedCount = 0;
 
   for (const item of items) {
     const g1 = (item.group1 || '').trim();
-    const loc = (item.location || '').trim();
+    const extraLocs = extraLocsById[item.id] || [];
+    const loc = [(item.location || '').trim(), ...extraLocs].filter(Boolean).join('、');
     const haystack = `${loc} ${item.name || ''}`;
     const matched = new Set();
 
-    // Determine candidate provinces
+    // Determine candidate provinces (primary province + any provinces referenced by merged sub-items)
     const provCodes = [];
     const directP = provByName.get(g1) || provByName.get(g1.replace(/(省|市|自治区|维吾尔自治区|回族自治区|壮族自治区)$/, ''));
     if (directP) {
       provCodes.push(directP);
-    } else {
-      // Cross-province items (e.g. group1 === '跨省' or multiple provinces listed in location)
+    }
+    if (!directP || extraLocs.length > 0) {
+      const scanText = directP ? extraLocs.join('、') : loc;
       for (const [pName, pCode] of provByName.entries()) {
-        if (pName.length >= 2 && loc.includes(pName) && !provCodes.includes(pCode)) {
+        if (pName.length >= 2 && scanText.includes(pName) && !provCodes.includes(pCode)) {
           provCodes.push(pCode);
         }
       }
@@ -495,7 +503,7 @@ function tagGuobao() {
           matched.add(cid);
           foundInProv = true;
           // For single-location items (no slash/comma/、), stop after best match in that province
-          if (!/[、，,/]/.test(loc.replace(/·/g, ''))) break;
+          if (extraLocs.length === 0 && !/[、，,/]/.test(loc.replace(/·/g, ''))) break;
         }
       }
       // Fallback: check item name if location only had province
