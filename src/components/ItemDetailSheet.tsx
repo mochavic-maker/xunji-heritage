@@ -174,6 +174,27 @@ export const ItemDetailSheet: React.FC = () => {
 
             {item.desc && <p className="detail-desc">{item.desc}</p>}
 
+            <div className="detail-encyc-row">
+              <a
+                href={`https://baike.baidu.com/item/${encodeURIComponent(item.name)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="detail-encyc-link"
+              >
+                <ExternalLink size={12} />
+                百度百科详介
+              </a>
+              <a
+                href={`https://zh.wikipedia.org/wiki/${encodeURIComponent(item.name)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="detail-encyc-link"
+              >
+                <ExternalLink size={12} />
+                维基百科
+              </a>
+            </div>
+
             {checkedDateStr && (
               <div
                 style={{
